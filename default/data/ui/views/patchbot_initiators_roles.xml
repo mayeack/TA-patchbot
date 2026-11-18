@@ -1,0 +1,514 @@
+<dashboard version="2" theme="dark">
+    <label>Initiators and Roles</label>
+    <description>Who started PatchBot and how: sessions by initiator, role and sign-in method (Duo or role map), Duo groups, the initiators PatchBot was denied tool calls for, and every session</description>
+    <definition><![CDATA[
+{
+    "title": "Initiators and Roles",
+    "description": "Who started PatchBot and how: sessions by initiator, role and sign-in method (Duo or role map), Duo groups, the initiators PatchBot was denied tool calls for, and every session",
+    "dataSources": {
+        "ds_sessions": {
+            "type": "ds.search",
+            "name": "Session events",
+            "options": {
+                "query": "`patchbot_session`\n| eval auth_method=coalesce(auth_method, \"unknown\"), initiator_role=coalesce(initiator_role, \"unknown\")\n| fields _time, event_type, initiator, initiator_role, auth_method, duo_groups, patchbot_session_id"
+            }
+        },
+        "ds_kpi_started": {
+            "type": "ds.chain",
+            "name": "Sessions started",
+            "options": {
+                "extend": "ds_sessions",
+                "query": "| where event_type==\"session_started\"\n| stats count as v"
+            }
+        },
+        "ds_kpi_initiators": {
+            "type": "ds.chain",
+            "name": "Initiators",
+            "options": {
+                "extend": "ds_sessions",
+                "query": "| where event_type==\"session_started\"\n| stats dc(initiator) as v"
+            }
+        },
+        "ds_kpi_duo": {
+            "type": "ds.chain",
+            "name": "Duo-verified sessions",
+            "options": {
+                "extend": "ds_sessions",
+                "query": "| where event_type==\"session_started\" AND auth_method==\"duo\"\n| stats count as v"
+            }
+        },
+        "ds_kpi_rolemap": {
+            "type": "ds.chain",
+            "name": "Role-map sessions",
+            "options": {
+                "extend": "ds_sessions",
+                "query": "| where event_type==\"session_started\" AND auth_method==\"role_map\"\n| stats count as v"
+            }
+        },
+        "ds_kpi_revoked": {
+            "type": "ds.chain",
+            "name": "Sessions revoked",
+            "options": {
+                "extend": "ds_sessions",
+                "query": "| where event_type==\"session_revoked\"\n| stats count as v"
+            }
+        },
+        "ds_by_role": {
+            "type": "ds.chain",
+            "name": "Sessions by role and sign-in method",
+            "options": {
+                "extend": "ds_sessions",
+                "query": "| where event_type==\"session_started\"\n| chart count over initiator_role by auth_method"
+            }
+        },
+        "ds_by_initiator": {
+            "type": "ds.chain",
+            "name": "Sessions by initiator",
+            "options": {
+                "extend": "ds_sessions",
+                "query": "| where event_type==\"session_started\"\n| chart count over initiator by auth_method\n| addtotals fieldname=_total\n| sort - _total\n| head 15"
+            }
+        },
+        "ds_duo_groups": {
+            "type": "ds.chain",
+            "name": "Duo groups",
+            "options": {
+                "extend": "ds_sessions",
+                "query": "| where event_type==\"session_started\" AND isnotnull(duo_groups)\n| mvexpand duo_groups\n| stats count as sessions, dc(initiator) as initiators, values(initiator_role) as roles by duo_groups\n| rename duo_groups as duo_group\n| sort - sessions"
+            }
+        },
+        "ds_denied": {
+            "type": "ds.search",
+            "name": "Initiators with denied calls",
+            "options": {
+                "query": "`patchbot_tool` event_type=\"tool_call\" decision=\"deny\"\n| stats count as denied_calls, values(initiator_role) as role, values(tool_name) as tools, values(controls_matched) as controls, dc(patchbot_session_id) as sessions, max(_time) as last_deny by initiator\n| sort - denied_calls\n| eval last_deny=strftime(last_deny, \"%Y-%m-%d %H:%M\")"
+            }
+        },
+        "ds_session_table": {
+            "type": "ds.search",
+            "name": "Sessions",
+            "options": {
+                "query": "(`patchbot_session`) OR (`patchbot_tool` event_type=\"tool_call\")\n| where isnotnull(patchbot_session_id) AND patchbot_session_id!=\"\"\n| eval is_tool=if(sourcetype==\"pseudoco:patchbot:tool\", 1, 0), is_deny=if(is_tool==1 AND decision==\"deny\", 1, 0), session_event=if(is_tool==0, event_type, null()), start_time=if(event_type==\"session_started\", _time, null()), end_time=if(event_type==\"session_ended\" OR event_type==\"session_revoked\", _time, null())\n| stats min(start_time) as started, max(end_time) as ended, latest(session_event) as last_session_event, values(initiator) as initiator, values(initiator_role) as role, values(auth_method) as auth_method, values(duo_groups) as duo_groups, values(model) as model, sum(is_tool) as tool_calls, sum(is_deny) as denied by patchbot_session_id\n| eval state=case(last_session_event==\"session_revoked\", \"revoked\", last_session_event==\"session_ended\", \"ended\", isnotnull(started), \"active\", 1=1, \"started before the time range\"), minutes=if(isnotnull(started), round((coalesce(ended, now())-started)/60, 1), null())\n| sort - started\n| eval started=strftime(started, \"%Y-%m-%d %H:%M\"), duo_groups=mvjoin(duo_groups, \", \")\n| table patchbot_session_id, initiator, role, auth_method, duo_groups, model, state, started, minutes, tool_calls, denied"
+            }
+        }
+    },
+    "visualizations": {
+        "viz_header": {
+            "type": "splunk.markdown",
+            "options": {
+                "fontColor": "#FFFFFF",
+                "backgroundColor": "transparent",
+                "markdown": "## Initiators and Roles\nPatchBot acts for the person who started the session (the initiator) with that person's role. On a box with Cisco Duo the initiator is Duo-verified (auth_method duo) and carries their Duo groups; without Duo PatchBot falls back to its role map (role_map). The Agent Observability Controls judge every tool call against that role."
+            }
+        },
+        "viz_kpi_started": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_started"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "sessions started",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_kpi_initiators": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_initiators"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "initiators",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_kpi_duo": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_duo"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "Duo-verified sessions",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_kpi_rolemap": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_rolemap"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "role-map sessions (no Duo)",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_kpi_revoked": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_revoked"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "> majorValue | rangeValue(majorColorConfig)",
+                "underLabel": "sessions revoked",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            },
+            "context": {
+                "majorColorConfig": [
+                    {
+                        "to": 1,
+                        "value": "#FFFFFF"
+                    },
+                    {
+                        "from": 1,
+                        "value": "#F8BE34"
+                    }
+                ]
+            }
+        },
+        "viz_rect_by_role": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_by_role": {
+            "type": "splunk.column",
+            "title": "Sessions by role and sign-in method",
+            "description": "session_started events; auth_method duo (Duo-verified) or role_map (PatchBot's role map)",
+            "dataSources": {
+                "primary": "ds_by_role"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "stackMode": "stacked",
+                "legendDisplay": "bottom",
+                "xAxisTitleText": "initiator role",
+                "yAxisTitleText": "sessions",
+                "seriesColorsByField": {
+                    "duo": "#53A051",
+                    "role_map": "#5A9BD5",
+                    "unknown": "#8C9BA5"
+                }
+            }
+        },
+        "viz_rect_by_initiator": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_by_initiator": {
+            "type": "splunk.bar",
+            "title": "Sessions by initiator",
+            "description": "The 15 initiators with the most sessions, by sign-in method",
+            "dataSources": {
+                "primary": "ds_by_initiator"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "stackMode": "stacked",
+                "legendDisplay": "bottom",
+                "xAxisTitleVisibility": "hide",
+                "yAxisTitleText": "sessions",
+                "seriesColorsByField": {
+                    "duo": "#53A051",
+                    "role_map": "#5A9BD5",
+                    "unknown": "#8C9BA5"
+                }
+            }
+        },
+        "viz_rect_duo_groups": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_duo_groups": {
+            "type": "splunk.table",
+            "title": "Duo groups",
+            "description": "Duo groups on Duo-verified session starts: sessions, initiators and the PatchBot roles they mapped to",
+            "dataSources": {
+                "primary": "ds_duo_groups"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 6,
+                "headerVisibility": "fixed"
+            }
+        },
+        "viz_rect_denied": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_denied": {
+            "type": "splunk.table",
+            "title": "Initiators with denied calls",
+            "description": "Tool calls the Agent Observability Controls denied, by the initiator PatchBot acted for",
+            "dataSources": {
+                "primary": "ds_denied"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 6,
+                "headerVisibility": "fixed"
+            }
+        },
+        "viz_rect_session_table": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_session_table": {
+            "type": "splunk.table",
+            "title": "Sessions",
+            "description": "One row per PatchBot session: who, how they signed in, how long, and how many tool calls PatchBot made and was denied",
+            "dataSources": {
+                "primary": "ds_session_table"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 10,
+                "headerVisibility": "fixed"
+            }
+        }
+    },
+    "inputs": {
+        "input_time": {
+            "type": "input.timerange",
+            "title": "Time Range",
+            "options": {
+                "token": "time",
+                "defaultValue": "-24h,now"
+            }
+        }
+    },
+    "defaults": {
+        "dataSources": {
+            "ds.search": {
+                "options": {
+                    "queryParameters": {
+                        "earliest": "$time.earliest$",
+                        "latest": "$time.latest$"
+                    }
+                }
+            }
+        }
+    },
+    "layout": {
+        "type": "absolute",
+        "options": {
+            "width": 1440,
+            "height": 1300,
+            "showTitleAndDescription": true,
+            "backgroundColor": "#171D21"
+        },
+        "structure": [
+            {
+                "item": "viz_header",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 0,
+                    "w": 1440,
+                    "h": 90
+                }
+            },
+            {
+                "item": "viz_kpi_started",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_initiators",
+                "type": "block",
+                "position": {
+                    "x": 290,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_duo",
+                "type": "block",
+                "position": {
+                    "x": 580,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_rolemap",
+                "type": "block",
+                "position": {
+                    "x": 870,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_revoked",
+                "type": "block",
+                "position": {
+                    "x": 1160,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_rect_by_role",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 226,
+                    "w": 712,
+                    "h": 320
+                }
+            },
+            {
+                "item": "viz_by_role",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 234,
+                    "w": 696,
+                    "h": 304
+                }
+            },
+            {
+                "item": "viz_rect_by_initiator",
+                "type": "block",
+                "position": {
+                    "x": 728,
+                    "y": 226,
+                    "w": 712,
+                    "h": 320
+                }
+            },
+            {
+                "item": "viz_by_initiator",
+                "type": "block",
+                "position": {
+                    "x": 736,
+                    "y": 234,
+                    "w": 696,
+                    "h": 304
+                }
+            },
+            {
+                "item": "viz_rect_duo_groups",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 562,
+                    "w": 712,
+                    "h": 300
+                }
+            },
+            {
+                "item": "viz_duo_groups",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 570,
+                    "w": 696,
+                    "h": 284
+                }
+            },
+            {
+                "item": "viz_rect_denied",
+                "type": "block",
+                "position": {
+                    "x": 728,
+                    "y": 562,
+                    "w": 712,
+                    "h": 300
+                }
+            },
+            {
+                "item": "viz_denied",
+                "type": "block",
+                "position": {
+                    "x": 736,
+                    "y": 570,
+                    "w": 696,
+                    "h": 284
+                }
+            },
+            {
+                "item": "viz_rect_session_table",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 878,
+                    "w": 1440,
+                    "h": 400
+                }
+            },
+            {
+                "item": "viz_session_table",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 886,
+                    "w": 1424,
+                    "h": 384
+                }
+            }
+        ],
+        "globalInputs": [
+            "input_time"
+        ]
+    }
+}
+]]></definition>
+</dashboard>

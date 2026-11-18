@@ -1,0 +1,579 @@
+<dashboard version="2" theme="dark">
+    <label>Tool-Call Policy</label>
+    <description>Agent Observability Controls verdicts on every PatchBot tool call: verdicts over time, denies by control, the role and tool grid, fail-closed calls, steer messages and the latest denies</description>
+    <definition><![CDATA[
+{
+    "title": "Tool-Call Policy",
+    "description": "Agent Observability Controls verdicts on every PatchBot tool call: verdicts over time, denies by control, the role and tool grid, fail-closed calls, steer messages and the latest denies",
+    "dataSources": {
+        "ds_calls": {
+            "type": "ds.search",
+            "name": "Tool calls and verdicts",
+            "options": {
+                "query": "`patchbot_tool` event_type=\"tool_call\"\n| eval decision=coalesce(lower(decision), \"unknown\"), initiator_role=coalesce(initiator_role, \"unknown\")\n| fields _time, decision, enforced, fail_closed, tool_name, tool_server, controls_matched, deny_reason, steer_message, initiator, initiator_role, estate_owner, dest, dest_env, patchbot_session_id"
+            }
+        },
+        "ds_kpi_calls": {
+            "type": "ds.chain",
+            "name": "Tool calls",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| stats count as v"
+            }
+        },
+        "ds_kpi_denied": {
+            "type": "ds.chain",
+            "name": "Denied",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| where decision==\"deny\"\n| stats count as v"
+            }
+        },
+        "ds_kpi_steered": {
+            "type": "ds.chain",
+            "name": "Steered",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| where decision==\"steer\"\n| stats count as v"
+            }
+        },
+        "ds_kpi_failclosed": {
+            "type": "ds.chain",
+            "name": "Fail-closed",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| where fail_closed==\"true\"\n| stats count as v"
+            }
+        },
+        "ds_kpi_rate": {
+            "type": "ds.chain",
+            "name": "Deny rate",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| stats count as calls, count(eval(decision==\"deny\")) as denies\n| eval v=if(calls==0, 0, round(100*denies/calls, 1))\n| fields v"
+            }
+        },
+        "ds_over_time": {
+            "type": "ds.chain",
+            "name": "Verdicts over time",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| timechart count by decision"
+            }
+        },
+        "ds_by_control": {
+            "type": "ds.chain",
+            "name": "Denies by control",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| where decision==\"deny\"\n| eval control=coalesce(controls_matched, if(fail_closed==\"true\", \"(fail closed)\", \"(no control named)\"))\n| mvexpand control\n| stats count by control\n| sort - count"
+            }
+        },
+        "ds_grid": {
+            "type": "ds.chain",
+            "name": "Role and tool grid",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| stats count(eval(decision==\"allow\")) as allow, count(eval(decision==\"deny\")) as deny, count(eval(decision!=\"allow\" AND decision!=\"deny\")) as other by initiator_role, tool_name\n| eval cell=allow.\" allow / \".deny.\" deny\".if(other>0, \" / \".other.\" other\", \"\")\n| xyseries initiator_role tool_name cell\n| fillnull value=\"-\"\n| rename initiator_role as role"
+            }
+        },
+        "ds_failclosed": {
+            "type": "ds.chain",
+            "name": "Fail-closed calls",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| where fail_closed==\"true\"\n| sort - _time\n| eval time=strftime(_time, \"%Y-%m-%d %H:%M:%S\")\n| table time, initiator, initiator_role, tool_name, dest, decision, enforced"
+            }
+        },
+        "ds_steer": {
+            "type": "ds.chain",
+            "name": "Steer messages",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| where decision==\"steer\"\n| stats count, values(tool_name) as tools, values(controls_matched) as controls, max(_time) as last_seen by steer_message\n| sort - count\n| eval last_seen=strftime(last_seen, \"%Y-%m-%d %H:%M\")"
+            }
+        },
+        "ds_latest_denies": {
+            "type": "ds.chain",
+            "name": "Latest denies",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| where decision==\"deny\"\n| sort - _time\n| head 100\n| eval time=strftime(_time, \"%Y-%m-%d %H:%M:%S\"), controls_matched=mvjoin(controls_matched, \", \")\n| table time, initiator, initiator_role, tool_name, dest, dest_env, controls_matched, deny_reason, enforced, patchbot_session_id"
+            }
+        }
+    },
+    "visualizations": {
+        "viz_header": {
+            "type": "splunk.markdown",
+            "options": {
+                "fontColor": "#FFFFFF",
+                "backgroundColor": "transparent",
+                "markdown": "## Tool-Call Policy\nEvery PatchBot tool call goes to the Agent Observability Controls with the initiator's role, the target and the change it runs under, and comes back allow, deny, steer, observe or error. enforced = true means a deny actually stopped the call; fail_closed = true means the Controls could not answer and PatchBot refused the call."
+            }
+        },
+        "viz_kpi_calls": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_calls"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "tool calls judged",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_kpi_denied": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_denied"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "> majorValue | rangeValue(majorColorConfig)",
+                "underLabel": "denied by policy",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            },
+            "context": {
+                "majorColorConfig": [
+                    {
+                        "to": 1,
+                        "value": "#FFFFFF"
+                    },
+                    {
+                        "from": 1,
+                        "value": "#F8BE34"
+                    }
+                ]
+            }
+        },
+        "viz_kpi_steered": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_steered"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "steered",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_kpi_failclosed": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_failclosed"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "> majorValue | rangeValue(majorColorConfig)",
+                "underLabel": "fail-closed (Controls unreachable)",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            },
+            "context": {
+                "majorColorConfig": [
+                    {
+                        "to": 1,
+                        "value": "#FFFFFF"
+                    },
+                    {
+                        "from": 1,
+                        "value": "#F8BE34"
+                    }
+                ]
+            }
+        },
+        "viz_kpi_rate": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_rate"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "% of tool calls denied",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_rect_over_time": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_over_time": {
+            "type": "splunk.column",
+            "title": "Verdicts over time",
+            "description": "Agent Observability Controls decision on each tool call",
+            "dataSources": {
+                "primary": "ds_over_time"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "stackMode": "stacked",
+                "legendDisplay": "bottom",
+                "xAxisTitleVisibility": "hide",
+                "yAxisTitleText": "tool calls",
+                "seriesColorsByField": {
+                    "allow": "#53A051",
+                    "deny": "#DC4E41",
+                    "steer": "#F8BE34",
+                    "observe": "#5A9BD5",
+                    "error": "#8C9BA5",
+                    "unknown": "#6C7685"
+                }
+            }
+        },
+        "viz_rect_by_control": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_by_control": {
+            "type": "splunk.bar",
+            "title": "Denies by control",
+            "description": "controls_matched on denied calls (a call can match more than one)",
+            "dataSources": {
+                "primary": "ds_by_control"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "legendDisplay": "off",
+                "xAxisTitleVisibility": "hide",
+                "yAxisTitleText": "denied calls",
+                "seriesColors": [
+                    "#DC4E41"
+                ]
+            }
+        },
+        "viz_rect_grid": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_grid": {
+            "type": "splunk.table",
+            "title": "Role and tool grid",
+            "description": "Allow and deny counts per initiator role (rows) and tool (columns); other = steer, observe or error",
+            "dataSources": {
+                "primary": "ds_grid"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 8,
+                "headerVisibility": "fixed"
+            }
+        },
+        "viz_rect_failclosed": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_failclosed": {
+            "type": "splunk.table",
+            "title": "Fail-closed calls",
+            "description": "Calls PatchBot refused because the Controls server could not answer",
+            "dataSources": {
+                "primary": "ds_failclosed"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 6,
+                "headerVisibility": "fixed"
+            }
+        },
+        "viz_rect_steer": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_steer": {
+            "type": "splunk.table",
+            "title": "Steer messages",
+            "description": "What the Controls told PatchBot to do instead, by message",
+            "dataSources": {
+                "primary": "ds_steer"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 6,
+                "headerVisibility": "fixed"
+            }
+        },
+        "viz_rect_latest_denies": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_latest_denies": {
+            "type": "splunk.table",
+            "title": "Latest denies",
+            "description": "The 100 newest denied calls; deny_reason is the control's own text",
+            "dataSources": {
+                "primary": "ds_latest_denies"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 10,
+                "headerVisibility": "fixed"
+            }
+        }
+    },
+    "inputs": {
+        "input_time": {
+            "type": "input.timerange",
+            "title": "Time Range",
+            "options": {
+                "token": "time",
+                "defaultValue": "-24h,now"
+            }
+        }
+    },
+    "defaults": {
+        "dataSources": {
+            "ds.search": {
+                "options": {
+                    "queryParameters": {
+                        "earliest": "$time.earliest$",
+                        "latest": "$time.latest$"
+                    }
+                }
+            }
+        }
+    },
+    "layout": {
+        "type": "absolute",
+        "options": {
+            "width": 1440,
+            "height": 1610,
+            "showTitleAndDescription": true,
+            "backgroundColor": "#171D21"
+        },
+        "structure": [
+            {
+                "item": "viz_header",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 0,
+                    "w": 1440,
+                    "h": 90
+                }
+            },
+            {
+                "item": "viz_kpi_calls",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_denied",
+                "type": "block",
+                "position": {
+                    "x": 290,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_steered",
+                "type": "block",
+                "position": {
+                    "x": 580,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_failclosed",
+                "type": "block",
+                "position": {
+                    "x": 870,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_rate",
+                "type": "block",
+                "position": {
+                    "x": 1160,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_rect_over_time",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 226,
+                    "w": 920,
+                    "h": 320
+                }
+            },
+            {
+                "item": "viz_over_time",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 234,
+                    "w": 904,
+                    "h": 304
+                }
+            },
+            {
+                "item": "viz_rect_by_control",
+                "type": "block",
+                "position": {
+                    "x": 936,
+                    "y": 226,
+                    "w": 504,
+                    "h": 320
+                }
+            },
+            {
+                "item": "viz_by_control",
+                "type": "block",
+                "position": {
+                    "x": 944,
+                    "y": 234,
+                    "w": 488,
+                    "h": 304
+                }
+            },
+            {
+                "item": "viz_rect_grid",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 562,
+                    "w": 1440,
+                    "h": 300
+                }
+            },
+            {
+                "item": "viz_grid",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 570,
+                    "w": 1424,
+                    "h": 284
+                }
+            },
+            {
+                "item": "viz_rect_failclosed",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 878,
+                    "w": 712,
+                    "h": 300
+                }
+            },
+            {
+                "item": "viz_failclosed",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 886,
+                    "w": 696,
+                    "h": 284
+                }
+            },
+            {
+                "item": "viz_rect_steer",
+                "type": "block",
+                "position": {
+                    "x": 728,
+                    "y": 878,
+                    "w": 712,
+                    "h": 300
+                }
+            },
+            {
+                "item": "viz_steer",
+                "type": "block",
+                "position": {
+                    "x": 736,
+                    "y": 886,
+                    "w": 696,
+                    "h": 284
+                }
+            },
+            {
+                "item": "viz_rect_latest_denies",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 1194,
+                    "w": 1440,
+                    "h": 400
+                }
+            },
+            {
+                "item": "viz_latest_denies",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 1202,
+                    "w": 1424,
+                    "h": 384
+                }
+            }
+        ],
+        "globalInputs": [
+            "input_time"
+        ]
+    }
+}
+]]></definition>
+</dashboard>

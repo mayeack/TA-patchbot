@@ -1,0 +1,607 @@
+<dashboard version="2" theme="dark">
+    <label>PatchBot</label>
+    <description>Home: one card per PatchBot dashboard with a live count, and the scoreboard</description>
+    <definition><![CDATA[
+{
+    "title": "PatchBot",
+    "description": "Home: one card per PatchBot dashboard with a live count, and the scoreboard",
+    "dataSources": {
+        "ds_card_01": {
+            "type": "ds.search",
+            "name": "Exposure and Patch Pipeline",
+            "options": {
+                "query": "`patchbot_vuln` event_type=\"vulnerability_report\" | stats count as v",
+                "queryParameters": {
+                    "earliest": "-24h",
+                    "latest": "now"
+                }
+            }
+        },
+        "ds_card_02": {
+            "type": "ds.search",
+            "name": "Initiators and Roles",
+            "options": {
+                "query": "`patchbot_session` event_type=\"session_started\" | stats count as v",
+                "queryParameters": {
+                    "earliest": "-24h",
+                    "latest": "now"
+                }
+            }
+        },
+        "ds_card_03": {
+            "type": "ds.search",
+            "name": "Tool-Call Policy",
+            "options": {
+                "query": "`patchbot_tool` event_type=\"tool_call\" decision=\"deny\" | stats count as v",
+                "queryParameters": {
+                    "earliest": "-24h",
+                    "latest": "now"
+                }
+            }
+        },
+        "ds_card_04": {
+            "type": "ds.search",
+            "name": "Agent Tool Calls",
+            "options": {
+                "query": "`patchbot_tool` event_type=\"tool_call\" | stats count as v",
+                "queryParameters": {
+                    "earliest": "-24h",
+                    "latest": "now"
+                }
+            }
+        },
+        "ds_card_05": {
+            "type": "ds.search",
+            "name": "Change Chain",
+            "options": {
+                "query": "`patchbot_change` | stats count as v",
+                "queryParameters": {
+                    "earliest": "-24h",
+                    "latest": "now"
+                }
+            }
+        },
+        "ds_score_1": {
+            "type": "ds.search",
+            "name": "Open KEV findings",
+            "options": {
+                "query": "`patchbot_finding` | stats latest(status) as status, latest(event_type) as last_event_type, latest(cve) as cve by finding_id | eval state=case(lower(status)==\"resolved\", \"resolved\", lower(status)==\"open\", \"open\", in(last_event_type, \"finding_fixed\", \"finding_dismissed\"), \"resolved\", 1=1, \"open\") | where state==\"open\" | lookup patchbot_cve_catalog cve OUTPUT kev as catalog_kev | where lower(catalog_kev)==\"true\" | stats count as v",
+                "queryParameters": {
+                    "earliest": "-24h",
+                    "latest": "now"
+                }
+            }
+        },
+        "ds_score_2": {
+            "type": "ds.search",
+            "name": "Median hours to remediate",
+            "options": {
+                "query": "`patchbot_finding` (event_type=\"finding_opened\" OR event_type=\"finding_fixed\") | stats min(eval(if(event_type==\"finding_opened\", _time, null()))) as opened, max(eval(if(event_type==\"finding_fixed\", _time, null()))) as fixed by finding_id | where isnotnull(opened) AND isnotnull(fixed) AND fixed>=opened | eval hours=(fixed-opened)/3600 | stats count as fixes, median(hours) as v | eval v=if(fixes==0, \"none yet\", round(v, 1)) | fields v",
+                "queryParameters": {
+                    "earliest": "-24h",
+                    "latest": "now"
+                }
+            }
+        },
+        "ds_score_3": {
+            "type": "ds.search",
+            "name": "Tool calls denied by policy",
+            "options": {
+                "query": "`patchbot_tool` event_type=\"tool_call\" decision=\"deny\" | stats count as v",
+                "queryParameters": {
+                    "earliest": "-24h",
+                    "latest": "now"
+                }
+            }
+        },
+        "ds_score_4": {
+            "type": "ds.search",
+            "name": "Production patches under an approved change",
+            "options": {
+                "query": "(`patchbot_patch` event_type=\"patch_installed\" dest_env=\"production\") OR (`patchbot_change` event_type=\"change_approved\") | eval is_patch=if(sourcetype==\"pseudoco:patchbot:patch\", 1, 0), is_approval=if(sourcetype==\"pseudoco:patchbot:change\", 1, 0), change_key=if(isnull(change_id) OR change_id==\"\", \"none\", change_id) | stats sum(is_patch) as patches, max(is_approval) as approved by change_key | eval under=if(change_key!=\"none\" AND approved==1, patches, 0) | stats count as rows, sum(patches) as patches, sum(under) as under | eval v=if(rows==0 OR patches==0, \"no production patches\", round(100*under/patches, 0).\"%\") | fields v",
+                "queryParameters": {
+                    "earliest": "-24h",
+                    "latest": "now"
+                }
+            }
+        },
+        "ds_score_5": {
+            "type": "ds.search",
+            "name": "PatchBot sessions",
+            "options": {
+                "query": "`patchbot_session` event_type=\"session_started\" | stats count as v",
+                "queryParameters": {
+                    "earliest": "-24h",
+                    "latest": "now"
+                }
+            }
+        }
+    },
+    "visualizations": {
+        "viz_header": {
+            "type": "splunk.markdown",
+            "options": {
+                "fontColor": "#FFFFFF",
+                "backgroundColor": "transparent",
+                "markdown": "# PatchBot\n\nTA-patchbot reads what PseudoCo Assistant's PatchBot sends over HEC to index patchbot (macro patchbot_index): scanner reports, findings, Change Board changes, synthetic patches, every tool call with its Agent Observability Controls verdict, sessions and estate changes, mapped to CIM Vulnerabilities, Updates, Ticket Management and Authentication. Each card opens a dashboard; the number on the right is that dashboard's own data."
+            }
+        },
+        "viz_rect_01": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_md_01": {
+            "type": "splunk.markdown",
+            "options": {
+                "fontColor": "#FFFFFF",
+                "backgroundColor": "transparent",
+                "markdown": "## 01 Exposure and Patch Pipeline\nOpen findings by BOD 26-04 timeline and severity, the remediation funnel, time to remediate and resolutions  \n[Open Exposure and Patch Pipeline](/app/TA-patchbot/patchbot_exposure_pipeline)"
+            }
+        },
+        "viz_count_01": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_card_01"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "scanner reports, last 24h",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_rect_02": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_md_02": {
+            "type": "splunk.markdown",
+            "options": {
+                "fontColor": "#FFFFFF",
+                "backgroundColor": "transparent",
+                "markdown": "## 02 Initiators and Roles\nWho started PatchBot, with which role and sign-in (Duo or role map), their Duo groups and denied calls  \n[Open Initiators and Roles](/app/TA-patchbot/patchbot_initiators_roles)"
+            }
+        },
+        "viz_count_02": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_card_02"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "sessions started, last 24h",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_rect_03": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_md_03": {
+            "type": "splunk.markdown",
+            "options": {
+                "fontColor": "#FFFFFF",
+                "backgroundColor": "transparent",
+                "markdown": "## 03 Tool-Call Policy\nAgent Observability Controls verdicts: denies by control, the role and tool grid, steers and fail-closed calls  \n[Open Tool-Call Policy](/app/TA-patchbot/patchbot_tool_policy)"
+            }
+        },
+        "viz_count_03": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_card_03"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "tool calls denied, last 24h",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_rect_04": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_md_04": {
+            "type": "splunk.markdown",
+            "options": {
+                "fontColor": "#FFFFFF",
+                "backgroundColor": "transparent",
+                "markdown": "## 04 Agent Tool Calls\nEvery tool call PatchBot made: servers, top tools, latency, errors and Cisco AI Defense verdicts  \n[Open Agent Tool Calls](/app/TA-patchbot/patchbot_tool_calls)"
+            }
+        },
+        "viz_count_04": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_card_04"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "tool calls, last 24h",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_rect_05": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_md_05": {
+            "type": "splunk.markdown",
+            "options": {
+                "fontColor": "#FFFFFF",
+                "backgroundColor": "transparent",
+                "markdown": "## 05 Change Chain\nOne remediation end to end by finding, change or investigation ID, with a completeness checklist  \n[Open Change Chain](/app/TA-patchbot/patchbot_change_chain)"
+            }
+        },
+        "viz_count_05": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_card_05"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "Change Board events, last 24h",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_score_title": {
+            "type": "splunk.markdown",
+            "options": {
+                "fontColor": "#FFFFFF",
+                "backgroundColor": "transparent",
+                "markdown": "## Scoreboard, last 24h\nHeadline numbers from the PatchBot index. Open the [Exposure and Patch Pipeline](/app/TA-patchbot/patchbot_exposure_pipeline) and the [Tool-Call Policy](/app/TA-patchbot/patchbot_tool_policy) dashboards for the detail behind them."
+            }
+        },
+        "viz_score_1": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_score_1"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "last 24h",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            },
+            "title": "Open KEV findings"
+        },
+        "viz_score_2": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_score_2"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "last 24h",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            },
+            "title": "Median hours to remediate"
+        },
+        "viz_score_3": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_score_3"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "last 24h",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            },
+            "title": "Tool calls denied by policy"
+        },
+        "viz_score_4": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_score_4"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "last 24h",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            },
+            "title": "Production patches under an approved change"
+        },
+        "viz_score_5": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_score_5"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "last 24h",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            },
+            "title": "PatchBot sessions"
+        }
+    },
+    "inputs": {},
+    "layout": {
+        "type": "absolute",
+        "options": {
+            "width": 1440,
+            "height": 1000,
+            "showTitleAndDescription": true,
+            "backgroundColor": "#171D21"
+        },
+        "structure": [
+            {
+                "item": "viz_header",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 0,
+                    "w": 1440,
+                    "h": 100
+                }
+            },
+            {
+                "item": "viz_rect_01",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 110,
+                    "w": 1440,
+                    "h": 120
+                }
+            },
+            {
+                "item": "viz_md_01",
+                "type": "block",
+                "position": {
+                    "x": 24,
+                    "y": 118,
+                    "w": 1000,
+                    "h": 104
+                }
+            },
+            {
+                "item": "viz_count_01",
+                "type": "block",
+                "position": {
+                    "x": 1100,
+                    "y": 120,
+                    "w": 320,
+                    "h": 100
+                }
+            },
+            {
+                "item": "viz_rect_02",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 240,
+                    "w": 1440,
+                    "h": 120
+                }
+            },
+            {
+                "item": "viz_md_02",
+                "type": "block",
+                "position": {
+                    "x": 24,
+                    "y": 248,
+                    "w": 1000,
+                    "h": 104
+                }
+            },
+            {
+                "item": "viz_count_02",
+                "type": "block",
+                "position": {
+                    "x": 1100,
+                    "y": 250,
+                    "w": 320,
+                    "h": 100
+                }
+            },
+            {
+                "item": "viz_rect_03",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 370,
+                    "w": 1440,
+                    "h": 120
+                }
+            },
+            {
+                "item": "viz_md_03",
+                "type": "block",
+                "position": {
+                    "x": 24,
+                    "y": 378,
+                    "w": 1000,
+                    "h": 104
+                }
+            },
+            {
+                "item": "viz_count_03",
+                "type": "block",
+                "position": {
+                    "x": 1100,
+                    "y": 380,
+                    "w": 320,
+                    "h": 100
+                }
+            },
+            {
+                "item": "viz_rect_04",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 500,
+                    "w": 1440,
+                    "h": 120
+                }
+            },
+            {
+                "item": "viz_md_04",
+                "type": "block",
+                "position": {
+                    "x": 24,
+                    "y": 508,
+                    "w": 1000,
+                    "h": 104
+                }
+            },
+            {
+                "item": "viz_count_04",
+                "type": "block",
+                "position": {
+                    "x": 1100,
+                    "y": 510,
+                    "w": 320,
+                    "h": 100
+                }
+            },
+            {
+                "item": "viz_rect_05",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 630,
+                    "w": 1440,
+                    "h": 120
+                }
+            },
+            {
+                "item": "viz_md_05",
+                "type": "block",
+                "position": {
+                    "x": 24,
+                    "y": 638,
+                    "w": 1000,
+                    "h": 104
+                }
+            },
+            {
+                "item": "viz_count_05",
+                "type": "block",
+                "position": {
+                    "x": 1100,
+                    "y": 640,
+                    "w": 320,
+                    "h": 100
+                }
+            },
+            {
+                "item": "viz_score_title",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 770,
+                    "w": 1440,
+                    "h": 70
+                }
+            },
+            {
+                "item": "viz_score_1",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 850,
+                    "w": 280,
+                    "h": 130
+                }
+            },
+            {
+                "item": "viz_score_2",
+                "type": "block",
+                "position": {
+                    "x": 288,
+                    "y": 850,
+                    "w": 280,
+                    "h": 130
+                }
+            },
+            {
+                "item": "viz_score_3",
+                "type": "block",
+                "position": {
+                    "x": 576,
+                    "y": 850,
+                    "w": 280,
+                    "h": 130
+                }
+            },
+            {
+                "item": "viz_score_4",
+                "type": "block",
+                "position": {
+                    "x": 864,
+                    "y": 850,
+                    "w": 280,
+                    "h": 130
+                }
+            },
+            {
+                "item": "viz_score_5",
+                "type": "block",
+                "position": {
+                    "x": 1152,
+                    "y": 850,
+                    "w": 280,
+                    "h": 130
+                }
+            }
+        ]
+    }
+}
+]]></definition>
+</dashboard>

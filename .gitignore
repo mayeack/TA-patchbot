@@ -1,0 +1,6 @@
+*.tgz
+local/
+metadata/local.meta
+__pycache__/
+*.pyc
+.DS_Store

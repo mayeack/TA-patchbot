@@ -1,0 +1,528 @@
+<dashboard version="2" theme="dark">
+    <label>Exposure and Patch Pipeline</label>
+    <description>PatchBot findings from scanner report to fix: open findings by BOD 26-04 timeline and severity, the remediation funnel, time to remediate, resolutions and every open finding</description>
+    <definition><![CDATA[
+{
+    "title": "Exposure and Patch Pipeline",
+    "description": "PatchBot findings from scanner report to fix: open findings by BOD 26-04 timeline and severity, the remediation funnel, time to remediate, resolutions and every open finding",
+    "dataSources": {
+        "ds_findings": {
+            "type": "ds.search",
+            "name": "Findings and their state",
+            "options": {
+                "query": "`patchbot_finding`\n| stats latest(_time) as last_seen, latest(event_type) as last_event_type, latest(status) as status, latest(severity) as severity, latest(bod_timeline) as bod_timeline, latest(cve) as cve, latest(estate_owner) as estate_owner, latest(publicly_exposed) as publicly_exposed, latest(resolution) as resolution, values(hosts) as hosts, min(eval(if(event_type==\"finding_opened\", _time, null()))) as opened, max(eval(if(event_type==\"finding_fixed\", _time, null()))) as fixed by finding_id\n| eval state=case(lower(status)==\"resolved\", \"resolved\", lower(status)==\"open\", \"open\", in(last_event_type, \"finding_fixed\", \"finding_dismissed\"), \"resolved\", 1=1, \"open\"), severity=coalesce(lower(severity), \"unknown\"), bod_timeline=coalesce(bod_timeline, \"not rated\")"
+            }
+        },
+        "ds_kpi_open": {
+            "type": "ds.chain",
+            "name": "Open findings",
+            "options": {
+                "extend": "ds_findings",
+                "query": "| where state==\"open\"\n| stats count as v"
+            }
+        },
+        "ds_kpi_critical": {
+            "type": "ds.chain",
+            "name": "Open critical findings",
+            "options": {
+                "extend": "ds_findings",
+                "query": "| where state==\"open\" AND severity==\"critical\"\n| stats count as v"
+            }
+        },
+        "ds_kpi_kev": {
+            "type": "ds.chain",
+            "name": "Open KEV findings",
+            "options": {
+                "extend": "ds_findings",
+                "query": "| where state==\"open\"\n| lookup patchbot_cve_catalog cve OUTPUT kev as catalog_kev\n| where lower(catalog_kev)==\"true\"\n| stats count as v"
+            }
+        },
+        "ds_kpi_hosts": {
+            "type": "ds.search",
+            "name": "Hosts with an open CVE",
+            "options": {
+                "query": "`patchbot_vuln` event_type=\"vulnerability_report\"\n| stats latest(status) as status by estate_owner, dest, cve\n| where lower(status)==\"open\"\n| eval host_key=estate_owner.\":\".dest\n| stats dc(host_key) as v"
+            }
+        },
+        "ds_kpi_ttr": {
+            "type": "ds.chain",
+            "name": "Median hours to remediate",
+            "options": {
+                "extend": "ds_findings",
+                "query": "| where isnotnull(opened) AND isnotnull(fixed) AND fixed>=opened\n| eval hours=(fixed-opened)/3600\n| stats count as fixes, median(hours) as v\n| eval v=if(fixes==0, \"none yet\", round(v, 1))\n| fields v"
+            }
+        },
+        "ds_open_by_timeline": {
+            "type": "ds.chain",
+            "name": "Open findings by BOD 26-04 timeline and severity",
+            "options": {
+                "extend": "ds_findings",
+                "query": "| where state==\"open\"\n| chart count over bod_timeline by severity"
+            }
+        },
+        "ds_funnel": {
+            "type": "ds.search",
+            "name": "Remediation funnel",
+            "options": {
+                "query": "`patchbot_events` ((sourcetype=\"pseudoco:patchbot:vuln\" event_type=\"vulnerability_report\") OR (sourcetype=\"pseudoco:patchbot:change\" (event_type=\"change_opened\" OR event_type=\"change_approved\")) OR (sourcetype=\"pseudoco:patchbot:patch\" event_type=\"patch_installed\") OR (sourcetype=\"pseudoco:patchbot:finding\" event_type=\"finding_fixed\"))\n| eval key=estate_owner.\":\".coalesce(cve, signature_id, signature)\n| eval stage=case(event_type==\"vulnerability_report\", \"1 reported\", event_type==\"change_opened\", \"2 change opened\", event_type==\"change_approved\", \"3 change approved\", event_type==\"patch_installed\", \"4 patched\", event_type==\"finding_fixed\", \"5 fixed\")\n| stats dc(key) as findings by stage\n| append [| makeresults | eval stage=split(\"1 reported,2 change opened,3 change approved,4 patched,5 fixed\", \",\") | mvexpand stage | eval findings=0 | fields stage, findings]\n| stats max(findings) as findings by stage\n| sort stage"
+            }
+        },
+        "ds_resolutions": {
+            "type": "ds.search",
+            "name": "Resolutions",
+            "options": {
+                "query": "`patchbot_finding` (event_type=\"finding_fixed\" OR event_type=\"finding_dismissed\" OR event_type=\"finding_reopened\")\n| eval outcome=case(event_type==\"finding_reopened\", \"reopened\", isnotnull(resolution) AND resolution!=\"\", resolution, event_type==\"finding_fixed\", \"fixed\", 1=1, \"dismissed (no reason)\")\n| stats count by outcome\n| sort - count"
+            }
+        },
+        "ds_ttr": {
+            "type": "ds.chain",
+            "name": "Time to remediate",
+            "options": {
+                "extend": "ds_findings",
+                "query": "| where isnotnull(opened) AND isnotnull(fixed) AND fixed>=opened\n| eval hours_to_remediate=round((fixed-opened)/3600, 1), bod_due_days=tonumber(mvindex(split(bod_timeline, \" \"), 0)), within_bod=case(isnull(bod_due_days), \"no deadline\", hours_to_remediate<=bod_due_days*24, \"yes\", 1=1, \"no\")\n| sort - fixed\n| eval fixed=strftime(fixed, \"%Y-%m-%d %H:%M\")\n| table finding_id, cve, severity, resolution, hours_to_remediate, bod_timeline, within_bod, fixed"
+            }
+        },
+        "ds_open_table": {
+            "type": "ds.chain",
+            "name": "Open findings",
+            "options": {
+                "extend": "ds_findings",
+                "query": "| where state==\"open\"\n| eval sev_rank=case(severity==\"critical\", 1, severity==\"high\", 2, severity==\"medium\", 3, 1=1, 4), age_hours=if(isnotnull(opened), round((now()-opened)/3600, 1), null()), last_seen=strftime(last_seen, \"%Y-%m-%d %H:%M\"), hosts=mvjoin(hosts, \", \")\n| sort sev_rank, - age_hours\n| table finding_id, estate_owner, cve, severity, bod_timeline, publicly_exposed, hosts, age_hours, last_event_type, last_seen"
+            }
+        }
+    },
+    "visualizations": {
+        "viz_header": {
+            "type": "splunk.markdown",
+            "options": {
+                "fontColor": "#FFFFFF",
+                "backgroundColor": "transparent",
+                "markdown": "## Exposure and Patch Pipeline\nPatchBot findings in the time range, read through the patchbot_* macros: what is open and how urgent under CISA BOD 26-04, how far each finding got (reported, change opened, approved, patched, fixed), how long remediation took and how findings were resolved. A finding opened before the time range shows only if it has an event inside it."
+            }
+        },
+        "viz_kpi_open": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_open"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "open findings",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_kpi_critical": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_critical"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "> majorValue | rangeValue(majorColorConfig)",
+                "underLabel": "open critical findings",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            },
+            "context": {
+                "majorColorConfig": [
+                    {
+                        "to": 1,
+                        "value": "#FFFFFF"
+                    },
+                    {
+                        "from": 1,
+                        "value": "#F8BE34"
+                    }
+                ]
+            }
+        },
+        "viz_kpi_kev": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_kev"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "> majorValue | rangeValue(majorColorConfig)",
+                "underLabel": "open findings on a CISA KEV CVE",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            },
+            "context": {
+                "majorColorConfig": [
+                    {
+                        "to": 1,
+                        "value": "#FFFFFF"
+                    },
+                    {
+                        "from": 1,
+                        "value": "#F8BE34"
+                    }
+                ]
+            }
+        },
+        "viz_kpi_hosts": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_hosts"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "hosts with an open CVE (latest report)",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_kpi_ttr": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_ttr"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "median hours, finding opened to fixed",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_rect_open_by_timeline": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_open_by_timeline": {
+            "type": "splunk.column",
+            "title": "Open findings by BOD 26-04 timeline and severity",
+            "description": "Latest state of each finding; bod_timeline and severity as PatchBot last rated them",
+            "dataSources": {
+                "primary": "ds_open_by_timeline"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "stackMode": "stacked",
+                "legendDisplay": "bottom",
+                "xAxisTitleText": "BOD 26-04 timeline",
+                "yAxisTitleText": "open findings",
+                "seriesColorsByField": {
+                    "critical": "#DC4E41",
+                    "high": "#F1813F",
+                    "medium": "#F8BE34",
+                    "low": "#53A051",
+                    "unknown": "#8C9BA5"
+                }
+            }
+        },
+        "viz_rect_funnel": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_funnel": {
+            "type": "splunk.bar",
+            "title": "Remediation funnel",
+            "description": "Distinct estate owner + CVE pairs that reached each stage in the time range. Staging needs no change, so patched and fixed can exceed approved",
+            "dataSources": {
+                "primary": "ds_funnel"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "legendDisplay": "off",
+                "xAxisTitleVisibility": "hide",
+                "yAxisTitleText": "estate owner + CVE pairs",
+                "seriesColors": [
+                    "#5A9BD5"
+                ]
+            }
+        },
+        "viz_rect_resolutions": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_resolutions": {
+            "type": "splunk.bar",
+            "title": "Resolutions",
+            "description": "fixed, fixed_by_change, dismissed_* by reason, and reopened findings in the time range",
+            "dataSources": {
+                "primary": "ds_resolutions"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "legendDisplay": "off",
+                "xAxisTitleVisibility": "hide",
+                "yAxisTitleText": "events",
+                "seriesColors": [
+                    "#53A051"
+                ]
+            }
+        },
+        "viz_rect_ttr": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_ttr": {
+            "type": "splunk.table",
+            "title": "Time to remediate",
+            "description": "Hours from finding_opened to finding_fixed, against the BOD 26-04 due days of the finding's timeline",
+            "dataSources": {
+                "primary": "ds_ttr"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 7,
+                "headerVisibility": "fixed"
+            }
+        },
+        "viz_rect_open_table": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_open_table": {
+            "type": "splunk.table",
+            "title": "Open findings",
+            "description": "Every finding whose latest lifecycle event leaves it open, most severe and oldest first; age from finding_opened",
+            "dataSources": {
+                "primary": "ds_open_table"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 10,
+                "headerVisibility": "fixed"
+            }
+        }
+    },
+    "inputs": {
+        "input_time": {
+            "type": "input.timerange",
+            "title": "Time Range",
+            "options": {
+                "token": "time",
+                "defaultValue": "-24h,now"
+            }
+        }
+    },
+    "defaults": {
+        "dataSources": {
+            "ds.search": {
+                "options": {
+                    "queryParameters": {
+                        "earliest": "$time.earliest$",
+                        "latest": "$time.latest$"
+                    }
+                }
+            }
+        }
+    },
+    "layout": {
+        "type": "absolute",
+        "options": {
+            "width": 1440,
+            "height": 1340,
+            "showTitleAndDescription": true,
+            "backgroundColor": "#171D21"
+        },
+        "structure": [
+            {
+                "item": "viz_header",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 0,
+                    "w": 1440,
+                    "h": 90
+                }
+            },
+            {
+                "item": "viz_kpi_open",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_critical",
+                "type": "block",
+                "position": {
+                    "x": 290,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_kev",
+                "type": "block",
+                "position": {
+                    "x": 580,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_hosts",
+                "type": "block",
+                "position": {
+                    "x": 870,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_ttr",
+                "type": "block",
+                "position": {
+                    "x": 1160,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_rect_open_by_timeline",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 226,
+                    "w": 712,
+                    "h": 340
+                }
+            },
+            {
+                "item": "viz_open_by_timeline",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 234,
+                    "w": 696,
+                    "h": 324
+                }
+            },
+            {
+                "item": "viz_rect_funnel",
+                "type": "block",
+                "position": {
+                    "x": 728,
+                    "y": 226,
+                    "w": 712,
+                    "h": 340
+                }
+            },
+            {
+                "item": "viz_funnel",
+                "type": "block",
+                "position": {
+                    "x": 736,
+                    "y": 234,
+                    "w": 696,
+                    "h": 324
+                }
+            },
+            {
+                "item": "viz_rect_resolutions",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 582,
+                    "w": 712,
+                    "h": 320
+                }
+            },
+            {
+                "item": "viz_resolutions",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 590,
+                    "w": 696,
+                    "h": 304
+                }
+            },
+            {
+                "item": "viz_rect_ttr",
+                "type": "block",
+                "position": {
+                    "x": 728,
+                    "y": 582,
+                    "w": 712,
+                    "h": 320
+                }
+            },
+            {
+                "item": "viz_ttr",
+                "type": "block",
+                "position": {
+                    "x": 736,
+                    "y": 590,
+                    "w": 696,
+                    "h": 304
+                }
+            },
+            {
+                "item": "viz_rect_open_table",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 918,
+                    "w": 1440,
+                    "h": 400
+                }
+            },
+            {
+                "item": "viz_open_table",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 926,
+                    "w": 1424,
+                    "h": 384
+                }
+            }
+        ],
+        "globalInputs": [
+            "input_time"
+        ]
+    }
+}
+]]></definition>
+</dashboard>

@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TA-patchbot</title>
+<style>
+:root {
+  --bg: #ffffff; --fg: #1c1e21; --muted: #5c6370; --border: #d7dae0;
+  --code-bg: #f5f6f8; --accent: #0b5fff; --thead: #f0f2f5;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14161a; --fg: #e4e6eb; --muted: #9aa0a6; --border: #333740;
+    --code-bg: #1c1f24; --accent: #5b9bff; --thead: #1f232a;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14161a; --fg: #e4e6eb; --muted: #9aa0a6; --border: #333740;
+  --code-bg: #1c1f24; --accent: #5b9bff; --thead: #1f232a;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); margin: 0;
+  font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  padding: 2.5rem 1rem 5rem;
+}
+main { max-width: 62rem; margin: 0 auto; }
+h1, h2, h3, h4 { line-height: 1.25; margin: 2.2rem 0 .85rem; font-weight: 650; }
+h1 { font-size: 2rem; margin-top: 0; letter-spacing: -.02em; }
+h2 { font-size: 1.45rem; padding-bottom: .35rem; border-bottom: 1px solid var(--border); }
+h3 { font-size: 1.15rem; }
+p, ul, ol { margin: 0 0 1rem; }
+li { margin: .3rem 0; }
+a { color: var(--accent); }
+hr { border: 0; border-top: 1px solid var(--border); margin: 2.5rem 0; }
+code {
+  background: var(--code-bg); padding: .15em .4em; border-radius: 4px;
+  font: .875em/1.5 ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+pre {
+  background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
+  padding: .9rem 1rem; overflow-x: auto; margin: 0 0 1.2rem;
+}
+pre code { background: none; padding: 0; font-size: .85em; overflow-wrap: normal; }
+.table-wrap { overflow-x: auto; margin: 0 0 1.3rem; }
+table { border-collapse: collapse; width: 100%; font-size: .93em; }
+th, td { border: 1px solid var(--border); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { background: var(--thead); font-weight: 620; }
+</style>
+</head>
+<body>
+<main>
+<h1 id="ta-patchbot">TA-patchbot</h1>
+<p><strong>Splunk Technology Add-on for PseudoCo Assistant's PatchBot</strong></p>
+<p>Version: 1.0.0<br />
+Author: Splunk AI Governance Team<br />
+License: Apache 2.0</p>
+<hr />
+<h2 id="overview">Overview</h2>
+<p>PatchBot is the patch-operations agent in PseudoCo Assistant. It scans an
+attendee's synthetic estate, opens findings, asks the Change Board for
+changes, applies synthetic patches and checks them, and every tool call it
+makes goes through Cisco Agent Observability Controls (allow, deny, steer,
+observe) and Cisco AI Defense. PseudoCo Assistant sends all of it to Splunk
+over HTTP Event Collector.</p>
+<p>TA-patchbot <strong>ingests nothing itself</strong>. It gives those events search-time
+knowledge, Enterprise Security content and dashboards:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>What</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Search-time JSON extraction, arrays as multivalue fields, CIM mappings (Vulnerabilities, Updates, Ticket Management, Authentication)</td>
+<td><code>default/props.conf</code></td>
+</tr>
+<tr>
+<td>Index and sourcetype macros (<code>patchbot_index</code>, <code>patchbot_events</code>, one per sourcetype)</td>
+<td><code>default/macros.conf</code></td>
+</tr>
+<tr>
+<td>Eventtypes and CIM tags</td>
+<td><code>default/eventtypes.conf</code>, <code>default/tags.conf</code></td>
+</tr>
+<tr>
+<td>BOD 26-04 timeline table and CVE catalog lookups</td>
+<td><code>default/transforms.conf</code>, <code>lookups/</code></td>
+</tr>
+<tr>
+<td>Three ES correlation searches (two findings, one risk-only rule)</td>
+<td><code>default/savedsearches.conf</code></td>
+</tr>
+<tr>
+<td>PatchBot Vulnerability Remediation Plan (NIST SP 800-40 Rev. 4 phases)</td>
+<td><code>default/data/response_plans/</code></td>
+</tr>
+<tr>
+<td>Home plus five Dashboard Studio dashboards</td>
+<td><code>default/data/ui/views/</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>The field contract both sides follow is <a href="docs/data-contract.md">docs/data-contract.md</a>:
+index <code>patchbot</code>, source <code>pseudoco-assistant:patchbot</code>, sourcetypes
+<code>pseudoco:patchbot:{vuln,finding,change,patch,tool,session,estate}</code>, flat JSON,
+arrays arriving as <code>x{}</code> and normalized to <code>x</code>. PatchBot never writes to
+<code>gen_ai_log</code>, so it never changes the AI Governance (TA-gen_ai_cim) counts.</p>
+<h2 id="installation">Installation</h2>
+<h3 id="prerequisites">Prerequisites</h3>
+<ol>
+<li>Splunk Enterprise 9.0+ or Splunk Cloud Platform.</li>
+<li>Splunk Enterprise Security 8.x for the findings, risk and response plan
+   (the dashboards and CIM mappings work without it).</li>
+<li>Splunk Common Information Model add-on, for the CIM data models.</li>
+</ol>
+<h3 id="1-install-the-app">1. Install the app</h3>
+<p>Splunk Enterprise:</p>
+<pre><code class="language-bash">cp -r TA-patchbot $SPLUNK_HOME/etc/apps/
+$SPLUNK_HOME/bin/splunk restart
+</code></pre>
+<p>Splunk Cloud Platform (private app; ACS vets the package with AppInspect
+first and asks for your splunk.com credentials):</p>
+<pre><code class="language-bash">bash package.sh                       # writes ../TA-patchbot-1.0.0.tgz
+acs apps install private --acs-legal-ack=Y --app-package ../TA-patchbot-1.0.0.tgz
+</code></pre>
+<h3 id="2-create-the-index-and-a-hec-token">2. Create the index and a HEC token</h3>
+<p>The app cannot create an index on Splunk Cloud, so both are provisioning
+steps. On Splunk Cloud, with the ACS CLI logged in to the stack
+(<code>acs config add-stack &lt;stack&gt;</code>, <code>acs config use-stack &lt;stack&gt;</code>, <code>acs login</code>):</p>
+<pre><code class="language-bash">acs indexes create --name patchbot --data-type event --searchable-days 90
+acs hec-token create --name patchbot \
+    --default-index patchbot --allowed-indexes patchbot \
+    --default-source pseudoco-assistant:patchbot
+acs hec-token describe patchbot        # the token value, once ACS has created it
+</code></pre>
+<p>ACS answers the create with the token's name only; read the value with
+<code>describe</code> once it exists. On Splunk Enterprise, create the index under
+<strong>Settings &gt; Indexes</strong> and the token under <strong>Settings &gt; Data inputs &gt; HTTP
+Event Collector</strong>, with <code>patchbot</code> as its default and only allowed index.</p>
+<p>The token must allow the index PatchBot writes to; the sourcetype comes from
+each event, so leave the token's default sourcetype empty.</p>
+<h3 id="3-point-patchbot-at-it">3. Point PatchBot at it</h3>
+<p>On the PseudoCo Assistant box, set:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PATCHBOT_HEC_URL</code></td>
+<td>The stack's HEC address: <code>https://http-inputs-&lt;stack&gt;.splunkcloud.com:443</code> on Splunk Cloud (not <code>&lt;stack&gt;:8088</code>), <code>https://&lt;host&gt;:8088</code> on Splunk Enterprise. PatchBot posts to the event endpoint, <code>/services/collector/event</code>.</td>
+</tr>
+<tr>
+<td><code>PATCHBOT_HEC_TOKEN</code></td>
+<td>The token value from step 2</td>
+</tr>
+<tr>
+<td><code>PATCHBOT_HEC_INDEX</code></td>
+<td><code>patchbot</code> (or the index you created)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Then restart PseudoCo Assistant so it reads them.</p>
+<h3 id="4-verify">4. Verify</h3>
+<pre><code class="language-spl">`patchbot_events` earliest=-1h | stats count by sourcetype, event_type
+</code></pre>
+<p>Every sourcetype PatchBot has used shows up, and on a scanner report
+<code>dest</code>, <code>cve</code> and <code>severity</code> resolve. If <code>PATCHBOT_HEC_INDEX</code> names another
+index, override the macro in <code>local/macros.conf</code>:</p>
+<pre><code class="language-ini">[patchbot_index]
+definition = index=&lt;your index&gt;
+iseval = 0
+</code></pre>
+<p>Every search in the app (rules, plan, dashboards) reads through that macro.</p>
+<h2 id="correlation-searches">Correlation searches</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Search</th>
+<th>Fires</th>
+<th>Finding</th>
+<th>Risk</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PatchBot - Vulnerability Remediation Required - Rule</td>
+<td>A critical or high CVE open on an estate (latest scanner report per host, last 24 hours)</td>
+<td>One per estate owner and CVE, severity from PatchBot's BOD 26-04 rating, suppressed 24 hours</td>
+<td>60 on each open host</td>
+</tr>
+<tr>
+<td>PatchBot - Restricted Tool Attempt - Rule</td>
+<td>A denied <code>run_command</code> / <code>stop_service</code> or a <code>deny-restricted-tools</code> match</td>
+<td>One per initiator per burst (newest deny under 5 minutes old, suppressed 10 minutes)</td>
+<td>80 on the initiator</td>
+</tr>
+<tr>
+<td>PatchBot - Production Patch Without Approval - Rule</td>
+<td>An <code>apply_patch</code> denied by <code>deny-prod-without-approved-change</code></td>
+<td>None (risk only)</td>
+<td>20 on the initiator, once per denied call</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>All three ship enabled</strong> (<code>disabled = 0</code>): the PatchBot workshop needs them
+live, so an attendee's session reaches an ES finding with no enablement step.
+They are read-only (their only adaptive responses are the ES notable and risk
+actions) and copy no tool arguments or other free text into a finding. Turn
+any of them off in <code>local/savedsearches.conf</code>.</p>
+<h2 id="response-plan">Response plan</h2>
+<p><code>default/data/response_plans/patchbot_vulnerability_remediation.json</code> is the
+<strong>PatchBot Vulnerability Remediation Plan</strong>: four phases on NIST SP 800-40
+Rev. 4 (Identify and prioritize, Plan and approve, Deploy, Verify), each task
+with suggested searches through the TA's macros.</p>
+<p>The TA does <strong>not</strong> seed it: it ships no command and no seeding search. Seed
+it once per stack into Mission Control's <code>mc_response_templates</code> KV
+collection, as an admin. Mission Control stores every string URL-encoded
+(<code>encodeURIComponent</code>: parentheses and <code>!~*'</code> stay literal), so encode on
+write and drop the <code>_comment</code> key:</p>
+<pre><code class="language-bash">python3 - &lt;&lt;'EOF' &gt; patchbot_plan.json
+import json, time, urllib.parse
+def enc(o):
+    if isinstance(o, dict):
+        return {k: enc(v) for k, v in o.items() if not k.startswith('_comment')}
+    if isinstance(o, list):
+        return [enc(v) for v in o]
+    if isinstance(o, str):
+        return urllib.parse.quote(o, safe=&quot;!~*'()&quot;)
+    return o
+plan = json.load(open('default/data/response_plans/patchbot_vulnerability_remediation.json'))
+plan['create_time'] = plan['update_time'] = int(time.time())
+print(json.dumps(enc(plan)))
+EOF
+curl -k -u &lt;admin&gt; -H 'Content-Type: application/json' -d @patchbot_plan.json \
+    https://&lt;search-head&gt;:8089/servicesNS/nobody/missioncontrol/storage/collections/data/mc_response_templates
+</code></pre>
+<p>To update a seeded plan, POST the same body to
+<code>.../mc_response_templates/patchbot_vulnerability_remediation</code>. A response
+plan never binds to a detection: assign it to an investigation type of your
+own in ES (type names must be lowercase) and select that type on the
+detection in <code>local/</code>, or add the plan to an investigation by hand.</p>
+<h2 id="dashboards">Dashboards</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Dashboard</th>
+<th>View</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Home (default view)</td>
+<td><code>TA-patchbot_home</code></td>
+</tr>
+<tr>
+<td>Exposure and Patch Pipeline</td>
+<td><code>patchbot_exposure_pipeline</code></td>
+</tr>
+<tr>
+<td>Initiators and Roles</td>
+<td><code>patchbot_initiators_roles</code></td>
+</tr>
+<tr>
+<td>Tool-Call Policy</td>
+<td><code>patchbot_tool_policy</code></td>
+</tr>
+<tr>
+<td>Agent Tool Calls</td>
+<td><code>patchbot_tool_calls</code></td>
+</tr>
+<tr>
+<td>Change Chain</td>
+<td><code>patchbot_change_chain</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>All are Dashboard Studio, dark, absolute layout. The five dashboards have a
+time range input (default last 24 hours); the Change Chain also takes a
+finding ID, change ID or investigation ID.</p>
+<h2 id="development">Development</h2>
+<pre><code class="language-bash">python3 -I -m unittest discover -s tools/tests     # conf, macro, lookup, dashboard, nav and version checks
+bash package.sh                                    # ../TA-patchbot-&lt;version&gt;.tgz
+splunk-appinspect inspect ../TA-patchbot-1.0.0.tgz --included-tags cloud
+</code></pre>
+<p><code>tools/</code> and its tests are never packaged.</p>
+<h2 id="changelog">Changelog</h2>
+<h3 id="v100-2026-11-18">v1.0.0 (2026-11-18)</h3>
+<ul>
+<li>ADDED: search-time normalization for the seven PatchBot sourcetypes:
+  <code>KV_MODE = json</code>, JSON arrays (<code>hosts</code>, <code>servers</code>, <code>controls_matched</code>,
+  <code>control_decisions</code>, <code>duo_groups</code>, <code>ai_defense_rules</code>) as multivalue fields,
+  CIM Vulnerabilities, Updates, Ticket Management and Authentication
+  mappings, eventtypes and tags.</li>
+<li>ADDED: macros <code>patchbot_index</code> (change per stack), <code>patchbot_events</code> and one
+  per sourcetype; lookups <code>patchbot_bod2604_timelines</code> and
+  <code>patchbot_cve_catalog</code>.</li>
+<li>ADDED: ES correlation searches
+  <code>PatchBot - Vulnerability Remediation Required - Rule</code>,
+  <code>PatchBot - Restricted Tool Attempt - Rule</code> and
+  <code>PatchBot - Production Patch Without Approval - Rule</code>. <strong>Exception: all three ship enabled</strong>
+  (<code>disabled = 0</code>) because the PatchBot workshop needs them live; each is
+  read-only and carries its rationale in its stanza.</li>
+<li>ADDED: the PatchBot Vulnerability Remediation Plan (seed asset, not seeded
+  by the TA).</li>
+<li>ADDED: the home dashboard and the Exposure and Patch Pipeline, Initiators
+  and Roles, Tool-Call Policy, Agent Tool Calls and Change Chain dashboards.</li>
+</ul>
+</main>
+</body>
+</html>

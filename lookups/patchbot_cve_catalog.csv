@@ -1,0 +1,8 @@
+cve,short,os_family,package,vulnerable_version,fixed_version,kev,kev_name,kev_date_added,kev_ransomware,epss,epss_percentile,cvss,cvss_severity,exploitation,automatable,technical_impact
+CVE-2021-41773,Apache HTTP Server path traversal,linux,httpd,2.4.49,2.4.51,true,Apache HTTP Server Path Traversal Vulnerability,2021-11-03,Known,0.99992,0.99986,7.5,HIGH,active,yes,total
+CVE-2020-1472,Netlogon privilege escalation (Zerologon),windows,Windows cumulative update,2020-07,2020-08,true,Microsoft Netlogon Privilege Escalation Vulnerability,2021-11-03,Known,0.99389,0.99941,5.5,MEDIUM,active,yes,total
+CVE-2021-3156,sudo heap overflow (Baron Samedit),linux,sudo,1.8.31,1.9.5p2,true,Sudo Heap-Based Buffer Overflow Vulnerability,2022-04-06,Unknown,0.99962,0.99976,7.8,HIGH,active,no,total
+CVE-2021-34527,Windows Print Spooler code execution (PrintNightmare),windows,Windows cumulative update,2021-06,2021-07,true,Microsoft Windows Print Spooler Remote Code Execution Vulnerability,2021-11-03,Known,0.99792,0.99957,8.8,HIGH,active,no,total
+CVE-2021-4034,polkit pkexec privilege escalation (PwnKit),linux,polkit,0.115,0.120,true,Red Hat Polkit Out-of-Bounds Read and Write Vulnerability,2022-06-27,Known,0.94921,0.99862,7.8,HIGH,active,no,total
+CVE-2023-0286,OpenSSL X.400 type confusion,linux,openssl,1.1.1k,1.1.1t,false,,,,0.68407,0.99346,7.4,HIGH,none,no,partial
+CVE-2023-48795,SSH prefix truncation (Terrapin),linux,openssh-server,8.2p1,9.6p1,false,,,,0.93547,0.99844,5.9,MEDIUM,poc,no,partial

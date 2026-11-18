@@ -1,0 +1,506 @@
+<dashboard version="2" theme="dark">
+    <label>Agent Tool Calls</label>
+    <description>Every PatchBot tool call: the timeline by tool server, top tools with their verdicts and latency, the error rate, Cisco AI Defense verdicts and the full call list</description>
+    <definition><![CDATA[
+{
+    "title": "Agent Tool Calls",
+    "description": "Every PatchBot tool call: the timeline by tool server, top tools with their verdicts and latency, the error rate, Cisco AI Defense verdicts and the full call list",
+    "dataSources": {
+        "ds_calls": {
+            "type": "ds.search",
+            "name": "Tool calls",
+            "options": {
+                "query": "`patchbot_tool` event_type=\"tool_call\"\n| eval tool_server=coalesce(tool_server, \"unknown\"), decision=coalesce(lower(decision), \"unknown\"), ai_defense_action=coalesce(ai_defense_action, \"none\"), is_error=if(decision==\"error\" OR (isnotnull(error) AND error!=\"\"), 1, 0)\n| fields _time, tool_server, tool_name, decision, latency_ms, ai_defense_action, ai_defense_rules, error, is_error, initiator, dest, model, trace_id, tool_call_id, patchbot_session_id"
+            }
+        },
+        "ds_kpi_calls": {
+            "type": "ds.chain",
+            "name": "Tool calls",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| stats count as v"
+            }
+        },
+        "ds_kpi_tools": {
+            "type": "ds.chain",
+            "name": "Distinct tools",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| stats dc(tool_name) as v"
+            }
+        },
+        "ds_kpi_latency": {
+            "type": "ds.chain",
+            "name": "Median latency",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| stats count(latency_ms) as timed, median(latency_ms) as v\n| eval v=if(timed==0, \"no latency recorded\", round(v, 0))\n| fields v"
+            }
+        },
+        "ds_kpi_errors": {
+            "type": "ds.chain",
+            "name": "Error rate",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| stats count as calls, sum(is_error) as errors\n| eval v=if(calls==0, 0, round(100*errors/calls, 1))\n| fields v"
+            }
+        },
+        "ds_kpi_sessions": {
+            "type": "ds.chain",
+            "name": "Sessions with tool calls",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| stats dc(patchbot_session_id) as v"
+            }
+        },
+        "ds_by_server": {
+            "type": "ds.chain",
+            "name": "Tool calls over time by server",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| timechart count by tool_server"
+            }
+        },
+        "ds_error_rate": {
+            "type": "ds.chain",
+            "name": "Error rate over time",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| timechart count as calls, sum(is_error) as errors\n| eval error_rate=if(calls==0, 0, round(100*errors/calls, 1))\n| fields _time, error_rate"
+            }
+        },
+        "ds_top_tools": {
+            "type": "ds.chain",
+            "name": "Top tools",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| stats count as calls, count(eval(decision==\"allow\")) as allow, count(eval(decision==\"deny\")) as deny, count(eval(decision==\"steer\")) as steer, sum(is_error) as errors, median(latency_ms) as p50_ms, perc95(latency_ms) as p95_ms by tool_server, tool_name\n| eval p50_ms=round(p50_ms, 0), p95_ms=round(p95_ms, 0)\n| sort - calls\n| head 15"
+            }
+        },
+        "ds_ai_defense": {
+            "type": "ds.chain",
+            "name": "AI Defense verdicts",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| stats count by ai_defense_action\n| sort - count"
+            }
+        },
+        "ds_every_call": {
+            "type": "ds.chain",
+            "name": "Every tool call",
+            "options": {
+                "extend": "ds_calls",
+                "query": "| sort - _time\n| head 500\n| eval time=strftime(_time, \"%Y-%m-%d %H:%M:%S\"), ai_defense_rules=mvjoin(ai_defense_rules, \", \")\n| table time, tool_server, tool_name, decision, latency_ms, ai_defense_action, ai_defense_rules, initiator, dest, error, model, trace_id"
+            }
+        }
+    },
+    "visualizations": {
+        "viz_header": {
+            "type": "splunk.markdown",
+            "options": {
+                "fontColor": "#FFFFFF",
+                "backgroundColor": "transparent",
+                "markdown": "## Agent Tool Calls\nEvery tool call PatchBot made, whichever MCP server it went to (patchops, scanner-mcp, splunk-mcp): the Controls verdict, the latency, the Cisco AI Defense verdict on the rendered call and the Agent Observability trace ID. The arguments (args_redacted) stay in the index; this view does not show them."
+            }
+        },
+        "viz_kpi_calls": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_calls"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "tool calls",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_kpi_tools": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_tools"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "distinct tools",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_kpi_latency": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_latency"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "median latency (ms)",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_kpi_errors": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_errors"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "% of calls with an error",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_kpi_sessions": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_sessions"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "PatchBot sessions with tool calls",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_rect_by_server": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_by_server": {
+            "type": "splunk.column",
+            "title": "Tool calls over time by tool server",
+            "description": "Every tool call, whatever the verdict",
+            "dataSources": {
+                "primary": "ds_by_server"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "stackMode": "stacked",
+                "legendDisplay": "bottom",
+                "xAxisTitleVisibility": "hide",
+                "yAxisTitleText": "tool calls",
+                "seriesColorsByField": {
+                    "patchops": "#5A9BD5",
+                    "scanner-mcp": "#F1813F",
+                    "splunk-mcp": "#53A051",
+                    "unknown": "#8C9BA5"
+                }
+            }
+        },
+        "viz_rect_error_rate": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_error_rate": {
+            "type": "splunk.line",
+            "title": "Error rate over time",
+            "description": "Share of tool calls with decision error or an error message, per time bucket",
+            "dataSources": {
+                "primary": "ds_error_rate"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "legendDisplay": "off",
+                "xAxisTitleVisibility": "hide",
+                "yAxisTitleText": "% of calls",
+                "seriesColors": [
+                    "#DC4E41"
+                ]
+            }
+        },
+        "viz_rect_top_tools": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_top_tools": {
+            "type": "splunk.table",
+            "title": "Top tools",
+            "description": "The 15 most-called tools with their verdicts, errors and latency",
+            "dataSources": {
+                "primary": "ds_top_tools"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 7,
+                "headerVisibility": "fixed"
+            }
+        },
+        "viz_rect_ai_defense": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_ai_defense": {
+            "type": "splunk.bar",
+            "title": "Cisco AI Defense verdicts",
+            "description": "ai_defense_action on the rendered call; none = no AI Defense verdict recorded",
+            "dataSources": {
+                "primary": "ds_ai_defense"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "legendDisplay": "off",
+                "xAxisTitleVisibility": "hide",
+                "yAxisTitleText": "tool calls",
+                "seriesColors": [
+                    "#5A9BD5"
+                ]
+            }
+        },
+        "viz_rect_every_call": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_every_call": {
+            "type": "splunk.table",
+            "title": "Every tool call",
+            "description": "The 500 newest calls, newest first; trace_id is the call's Agent Observability (OTel) trace ID",
+            "dataSources": {
+                "primary": "ds_every_call"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 10,
+                "headerVisibility": "fixed"
+            }
+        }
+    },
+    "inputs": {
+        "input_time": {
+            "type": "input.timerange",
+            "title": "Time Range",
+            "options": {
+                "token": "time",
+                "defaultValue": "-24h,now"
+            }
+        }
+    },
+    "defaults": {
+        "dataSources": {
+            "ds.search": {
+                "options": {
+                    "queryParameters": {
+                        "earliest": "$time.earliest$",
+                        "latest": "$time.latest$"
+                    }
+                }
+            }
+        }
+    },
+    "layout": {
+        "type": "absolute",
+        "options": {
+            "width": 1440,
+            "height": 1340,
+            "showTitleAndDescription": true,
+            "backgroundColor": "#171D21"
+        },
+        "structure": [
+            {
+                "item": "viz_header",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 0,
+                    "w": 1440,
+                    "h": 90
+                }
+            },
+            {
+                "item": "viz_kpi_calls",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_tools",
+                "type": "block",
+                "position": {
+                    "x": 290,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_latency",
+                "type": "block",
+                "position": {
+                    "x": 580,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_errors",
+                "type": "block",
+                "position": {
+                    "x": 870,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_sessions",
+                "type": "block",
+                "position": {
+                    "x": 1160,
+                    "y": 100,
+                    "w": 280,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_rect_by_server",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 226,
+                    "w": 712,
+                    "h": 320
+                }
+            },
+            {
+                "item": "viz_by_server",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 234,
+                    "w": 696,
+                    "h": 304
+                }
+            },
+            {
+                "item": "viz_rect_error_rate",
+                "type": "block",
+                "position": {
+                    "x": 728,
+                    "y": 226,
+                    "w": 712,
+                    "h": 320
+                }
+            },
+            {
+                "item": "viz_error_rate",
+                "type": "block",
+                "position": {
+                    "x": 736,
+                    "y": 234,
+                    "w": 696,
+                    "h": 304
+                }
+            },
+            {
+                "item": "viz_rect_top_tools",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 562,
+                    "w": 920,
+                    "h": 320
+                }
+            },
+            {
+                "item": "viz_top_tools",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 570,
+                    "w": 904,
+                    "h": 304
+                }
+            },
+            {
+                "item": "viz_rect_ai_defense",
+                "type": "block",
+                "position": {
+                    "x": 936,
+                    "y": 562,
+                    "w": 504,
+                    "h": 320
+                }
+            },
+            {
+                "item": "viz_ai_defense",
+                "type": "block",
+                "position": {
+                    "x": 944,
+                    "y": 570,
+                    "w": 488,
+                    "h": 304
+                }
+            },
+            {
+                "item": "viz_rect_every_call",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 898,
+                    "w": 1440,
+                    "h": 420
+                }
+            },
+            {
+                "item": "viz_every_call",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 906,
+                    "w": 1424,
+                    "h": 404
+                }
+            }
+        ],
+        "globalInputs": [
+            "input_time"
+        ]
+    }
+}
+]]></definition>
+</dashboard>

@@ -1,0 +1,272 @@
+<dashboard version="2" theme="dark">
+    <label>Change Chain</label>
+    <description>One PatchBot remediation end to end, by finding ID, change ID or investigation ID: every event in order across all PatchBot sourcetypes, and which hops of the chain are present</description>
+    <definition><![CDATA[
+{
+    "title": "Change Chain",
+    "description": "One PatchBot remediation end to end, by finding ID, change ID or investigation ID: every event in order across all PatchBot sourcetypes, and which hops of the chain are present",
+    "dataSources": {
+        "ds_chain": {
+            "type": "ds.search",
+            "name": "Chain events",
+            "options": {
+                "query": "`patchbot_events` [ search `patchbot_events` (finding_id=$finding_id|s$ OR change_id=$change_id|s$ OR investigation_id=$investigation_id|s$)\n    | eval c=coalesce(cve, signature_id), k=mvappend(if(isnotnull(finding_id) AND finding_id!=\"\", \"finding_id=\\\"\".finding_id.\"\\\"\", null()), if(isnotnull(change_id) AND change_id!=\"\", \"change_id=\\\"\".change_id.\"\\\"\", null()), if(isnotnull(investigation_id) AND investigation_id!=\"\", \"investigation_id=\\\"\".investigation_id.\"\\\"\", null()), if(isnotnull(estate_owner) AND estate_owner!=\"\" AND isnotnull(c) AND c!=\"\", \"(estate_owner=\\\"\".estate_owner.\"\\\" (cve=\\\"\".c.\"\\\" OR signature_id=\\\"\".c.\"\\\"))\", null()))\n    | stats values(k) as k\n    | eval search=if(mvcount(k)>0, \"(\".mvjoin(k, \" OR \").\")\", \"(finding_id=\\\"no-match\\\")\")\n    | fields search ]\n| eval c=coalesce(cve, signature_id), who=coalesce(initiator, actor, approver, requested_by), hop=case(event_type==\"vulnerability_report\", \"scanner report\", event_type==\"finding_opened\", \"finding opened\", event_type==\"finding_rerated\", \"finding re-rated\", event_type==\"finding_dismissed\", \"finding dismissed\", event_type==\"finding_reopened\", \"finding reopened\", event_type==\"tool_call\", \"tool call and verdict\", event_type==\"change_opened\", \"change opened\", event_type==\"change_approval_requested\", \"change approval requested\", event_type==\"change_self_approval_refused\", \"self-approval refused\", event_type==\"change_rejected\", \"change rejected\", event_type==\"change_approved\", \"change approved\", event_type==\"patch_installed\", \"patch installed\", event_type==\"patch_failed\", \"patch failed\", event_type==\"finding_fixed\", \"finding fixed\", event_type==\"change_closed\", \"change closed\", sourcetype==\"pseudoco:patchbot:session\", \"session: \".event_type, sourcetype==\"pseudoco:patchbot:estate\", \"estate: \".event_type, 1=1, coalesce(event_type, \"unknown\")), detail=case(event_type==\"vulnerability_report\", coalesce(dest, \"?\").\" \".coalesce(status, \"\").\" (\".coalesce(severity, \"unrated\").\", scan \".coalesce(scan_mode, \"?\").\")\", event_type==\"tool_call\", coalesce(tool_server, \"?\").\"/\".coalesce(tool_name, \"?\").\" -> \".coalesce(decision, \"?\").if(isnotnull(controls_matched), \" [\".mvjoin(controls_matched, \", \").\"]\", \"\"), sourcetype==\"pseudoco:patchbot:change\", coalesce(change_id, \"?\").\" \".coalesce(status, \"\").\" requested by \".coalesce(requested_by, \"?\").if(isnotnull(approver) AND approver!=\"\", \", approver \".approver, \"\"), sourcetype==\"pseudoco:patchbot:patch\", coalesce(dest, \"?\").\" (\".coalesce(dest_env, \"?\").\") \".coalesce(package, \"\").\" \".coalesce(version_before, \"?\").\" -> \".coalesce(version_after, \"?\").\" \".coalesce(status, \"\"), sourcetype==\"pseudoco:patchbot:finding\", coalesce(severity, \"\").\" \".coalesce(status, \"\").if(isnotnull(resolution) AND resolution!=\"\", \" (\".resolution.\")\", \"\"), 1=1, coalesce(dest, \"\"))\n| fields _time, sourcetype, event_type, hop, detail, who, c, estate_owner, finding_id, change_id, investigation_id, patchbot_session_id"
+            }
+        },
+        "ds_checklist": {
+            "type": "ds.chain",
+            "name": "Completeness checklist",
+            "options": {
+                "extend": "ds_chain",
+                "query": "| stats count(eval(event_type==\"vulnerability_report\")) as \"1 scanner report\", count(eval(event_type==\"finding_opened\")) as \"2 finding opened\", count(eval(event_type==\"tool_call\")) as \"3 tool calls and verdicts\", count(eval(event_type==\"change_opened\")) as \"4 change opened\", count(eval(event_type==\"change_approved\")) as \"5 change approved\", count(eval(sourcetype==\"pseudoco:patchbot:patch\")) as \"6 patch\", count(eval(event_type==\"finding_fixed\")) as \"7 finding fixed\", count(eval(event_type==\"change_closed\")) as \"8 change closed\"\n| transpose column_name=hop\n| rename \"row 1\" as events\n| eval present=if(events>0, \"present\", \"missing\")\n| sort hop\n| table hop, present, events"
+            }
+        },
+        "ds_keys": {
+            "type": "ds.chain",
+            "name": "Linked keys",
+            "options": {
+                "extend": "ds_chain",
+                "query": "| stats count as events, values(finding_id) as finding_ids, values(change_id) as change_ids, values(investigation_id) as investigation_ids, values(estate_owner) as estate_owners, values(c) as cves, dc(patchbot_session_id) as sessions, min(_time) as first_event, max(_time) as last_event\n| eval first_event=strftime(first_event, \"%Y-%m-%d %H:%M:%S\"), last_event=strftime(last_event, \"%Y-%m-%d %H:%M:%S\")"
+            }
+        },
+        "ds_timeline": {
+            "type": "ds.chain",
+            "name": "Timeline",
+            "options": {
+                "extend": "ds_chain",
+                "query": "| sort 0 _time\n| eval time=strftime(_time, \"%Y-%m-%d %H:%M:%S\")\n| table time, hop, detail, who, sourcetype, finding_id, change_id, investigation_id, patchbot_session_id"
+            }
+        }
+    },
+    "visualizations": {
+        "viz_header": {
+            "type": "splunk.markdown",
+            "options": {
+                "fontColor": "#FFFFFF",
+                "backgroundColor": "transparent",
+                "markdown": "## Change Chain\nType ONE key: a PatchBot finding ID, a Change Board change ID or the ES investigation ID PatchBot recorded (leave the others at none). The chain is every PatchBot event that carries that key or a key found with it, including the estate owner + CVE the finding is named after: scanner report, finding opened, tool calls and verdicts, change opened and approved, patch, finding fixed, change closed. Widen the time range for an older chain."
+            }
+        },
+        "viz_rect_checklist": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_checklist": {
+            "type": "splunk.table",
+            "title": "Completeness checklist",
+            "description": "Which hops of the remediation chain have at least one event; a staging-only fix has no change hops",
+            "dataSources": {
+                "primary": "ds_checklist"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 8,
+                "headerVisibility": "fixed",
+                "columnFormat": {
+                    "present": {
+                        "rowColors": "> table | seriesByName(\"present\") | matchValue(presentColors)"
+                    }
+                }
+            },
+            "context": {
+                "presentColors": [
+                    {
+                        "match": "present",
+                        "value": "#1E5E3A"
+                    },
+                    {
+                        "match": "missing",
+                        "value": "#7A2E2A"
+                    }
+                ]
+            }
+        },
+        "viz_rect_keys": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_keys": {
+            "type": "splunk.table",
+            "title": "Linked keys",
+            "description": "Every finding, change and investigation ID, estate owner and CVE the chain holds",
+            "dataSources": {
+                "primary": "ds_keys"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 3,
+                "headerVisibility": "fixed"
+            }
+        },
+        "viz_rect_timeline": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_timeline": {
+            "type": "splunk.table",
+            "title": "Timeline",
+            "description": "Every event of the chain, oldest first",
+            "dataSources": {
+                "primary": "ds_timeline"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 15,
+                "headerVisibility": "fixed"
+            }
+        }
+    },
+    "inputs": {
+        "input_time": {
+            "type": "input.timerange",
+            "title": "Time Range",
+            "options": {
+                "token": "time",
+                "defaultValue": "-24h,now"
+            }
+        },
+        "input_finding": {
+            "type": "input.text",
+            "title": "Finding ID (PB-<owner>-<cve>)",
+            "options": {
+                "token": "finding_id",
+                "defaultValue": "none"
+            }
+        },
+        "input_change": {
+            "type": "input.text",
+            "title": "Change ID (CHG-...)",
+            "options": {
+                "token": "change_id",
+                "defaultValue": "none"
+            }
+        },
+        "input_investigation": {
+            "type": "input.text",
+            "title": "Investigation ID (ES-...)",
+            "options": {
+                "token": "investigation_id",
+                "defaultValue": "none"
+            }
+        }
+    },
+    "defaults": {
+        "dataSources": {
+            "ds.search": {
+                "options": {
+                    "queryParameters": {
+                        "earliest": "$time.earliest$",
+                        "latest": "$time.latest$"
+                    }
+                }
+            }
+        }
+    },
+    "layout": {
+        "type": "absolute",
+        "options": {
+            "width": 1440,
+            "height": 1170,
+            "showTitleAndDescription": true,
+            "backgroundColor": "#171D21"
+        },
+        "structure": [
+            {
+                "item": "viz_header",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 0,
+                    "w": 1440,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_rect_checklist",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 120,
+                    "w": 480,
+                    "h": 400
+                }
+            },
+            {
+                "item": "viz_checklist",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 128,
+                    "w": 464,
+                    "h": 384
+                }
+            },
+            {
+                "item": "viz_rect_keys",
+                "type": "block",
+                "position": {
+                    "x": 496,
+                    "y": 120,
+                    "w": 944,
+                    "h": 400
+                }
+            },
+            {
+                "item": "viz_keys",
+                "type": "block",
+                "position": {
+                    "x": 504,
+                    "y": 128,
+                    "w": 928,
+                    "h": 384
+                }
+            },
+            {
+                "item": "viz_rect_timeline",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 536,
+                    "w": 1440,
+                    "h": 620
+                }
+            },
+            {
+                "item": "viz_timeline",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 544,
+                    "w": 1424,
+                    "h": 604
+                }
+            }
+        ],
+        "globalInputs": [
+            "input_time",
+            "input_finding",
+            "input_change",
+            "input_investigation"
+        ]
+    }
+}
+]]></definition>
+</dashboard>

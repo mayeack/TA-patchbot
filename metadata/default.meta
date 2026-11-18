@@ -1,0 +1,59 @@
+#
+# default.meta - Permissions and metadata
+# TA-patchbot
+#
+# Every object is readable by all roles, writable by admin and sc_admin, and
+# exported system-wide, so the macros, eventtypes, tags, lookups and the props
+# reach Enterprise Security (the correlation searches and their drill-downs
+# run in the ES app context) and every other app's searches.
+#
+# Compatible with: Splunk Enterprise 9.0+, Splunk Cloud
+#
+
+###############################################################################
+# GLOBAL
+###############################################################################
+
+[]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+###############################################################################
+# KNOWLEDGE OBJECTS
+###############################################################################
+
+[views]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+[savedsearches]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+[lookups]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+[macros]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+[eventtypes]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+[tags]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+[props]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+[transforms]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+[nav]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system

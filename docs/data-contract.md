@@ -1,0 +1,144 @@
+# PatchBot data contract
+
+What PseudoCo Assistant's PatchBot sends to Splunk, and what TA-patchbot expects. Both sides follow this file; change it first, then both.
+
+## Transport
+
+- HTTP Event Collector, JSON events (`/services/collector/event`), one Splunk event per PatchBot event.
+- `index`: `patchbot` by default (the app setting `PATCHBOT_HEC_INDEX`; the TA macro `patchbot_index`). PatchBot never writes to `gen_ai_log`, so it never changes the AI Governance (TA-gen_ai_cim) counts.
+- `source`: `pseudoco-assistant:patchbot`. `host`: the box's host name.
+- `time`: epoch seconds with milliseconds.
+- `event`: a flat JSON object. Values are strings, numbers or booleans. Multi-value fields are JSON arrays; the TA turns `x{}` into `x`.
+
+## Fields on every event
+
+| Field | Meaning |
+|---|---|
+| `event_type` | What happened; listed per sourcetype below |
+| `app` | Always `pseudoco-assistant` |
+| `feature` | Always `patchbot` |
+| `estate_owner` | The attendee whose synthetic estate this is (Duo-verified username, or the role-map username on a box without Duo) |
+| `patchbot_session_id` | PatchBot session; empty for scanner events that run outside a session |
+| `investigation_id` | ES finding or investigation reference when PatchBot knows it (`ES-00042`); empty otherwise |
+| `finding_id` | PatchBot finding ID (`PB-<owner>-<cve>`) when the event concerns one finding |
+
+## Sourcetypes
+
+### `pseudoco:patchbot:vuln` — scanner reports (CIM Vulnerabilities)
+
+One event per host and CVE per scan, sent by the Scanner MCP tool `report_vulnerability`.
+
+`event_type`: `vulnerability_report`
+
+| Field | Example | CIM |
+|---|---|---|
+| `scan_id` | `scan-7f3a` | |
+| `scan_mode` | `full_read`, `rescan`, `watch` | |
+| `dest` | `web-prod-01` | dest |
+| `dest_os` | `linux`, `windows` | |
+| `dest_env` | `staging`, `production` | |
+| `cve` | `CVE-2021-41773` | cve |
+| `signature` | `Apache HTTP Server path traversal` | signature |
+| `severity` | `critical`, `high`, `medium`, `low` (PatchBot's BOD 26-04 rating for this host) | severity |
+| `cvss` | `7.5` | cvss |
+| `category` | `os_package` | category |
+| `vendor_product` | `PseudoCo Scanner` | vendor_product |
+| `package`, `installed_version`, `fixed_version` | `httpd`, `2.4.49`, `2.4.51` | |
+| `status` | `open`, `fixed` | |
+| `kev` | `true` / `false` | |
+| `epss` | `0.99992` | |
+| `automatable`, `technical_impact` | `yes`, `total` | |
+| `publicly_exposed` | `yes`, `no` | |
+| `bod_row`, `bod_timeline`, `due_days`, `forensic_triage` | `1`, `3 days & forensic triage`, `3`, `yes` | |
+| `tool_call_id` | the MCP call that reported it | |
+
+### `pseudoco:patchbot:finding` — finding lifecycle
+
+`event_type`: `finding_opened`, `finding_rerated`, `finding_dismissed`, `finding_reopened`, `finding_fixed`
+
+| Field | Example |
+|---|---|
+| `cve`, `severity`, `status` | `CVE-2021-41773`, `critical`, `open` / `resolved` |
+| `resolution` | `fixed`, `fixed_by_change`, `dismissed_false_positive`, `dismissed_accepted_risk`, `dismissed_duplicate` |
+| `reason`, `note` | free text (triage note, re-rating reason) |
+| `actor`, `actor_type` | `patchbot` / username, `agent` / `human` |
+| `hosts` | array of host names |
+| `bod_timeline`, `publicly_exposed` | as above |
+
+### `pseudoco:patchbot:change` — Change Board (CIM Ticket Management)
+
+`event_type`: `change_opened`, `change_approval_requested`, `change_approved`, `change_rejected`, `change_self_approval_refused`, `change_closed`
+
+| Field | Example | CIM |
+|---|---|---|
+| `change_id` | `CHG-1042` | ticket_id |
+| `status` | `draft`, `awaiting_approval`, `approved`, `rejected`, `closed` | status |
+| `priority` | the finding's severity | priority |
+| `requested_by`, `requester_role` | `dana.lee`, `linux_patch_operator` | src_user |
+| `approver`, `approver_role` | `sam.ortiz`, `change_approver` | user |
+| `cve`, `servers` | `CVE-2021-41773`, array | |
+| `environment` | `production` | |
+| `window_start`, `window_end` | ISO 8601 | |
+| `plan` | short text | description |
+
+### `pseudoco:patchbot:patch` — synthetic patches (CIM Updates)
+
+`event_type`: `patch_installed`, `patch_failed`
+
+| Field | Example | CIM |
+|---|---|---|
+| `dest`, `dest_os`, `dest_env` | `web-prod-01`, `linux`, `production` | dest |
+| `signature` | `CVE-2021-41773` | signature |
+| `signature_id` | `CVE-2021-41773` | signature_id |
+| `package`, `version_before`, `version_after` | `httpd`, `2.4.49`, `2.4.51` | |
+| `status` | `installed`, `failure` | status |
+| `vendor_product` | `PseudoCo PatchBot` | vendor_product |
+| `change_id` | `CHG-1042` (empty for staging) | |
+| `initiator`, `initiator_role` | the person PatchBot acted for | |
+| `check_cve_gone`, `check_no_new_exposure`, `check_service_healthy` | `confident`, `not_confident`, `unsure` | |
+
+### `pseudoco:patchbot:tool` — every PatchBot tool call and its verdict
+
+`event_type`: `tool_call`
+
+| Field | Example |
+|---|---|
+| `tool_name` | `apply_patch`, `report_vulnerability`, `get_finding`, `run_command` … |
+| `tool_server` | `patchops`, `scanner-mcp`, `splunk-mcp` |
+| `tool_call_id` | model or MCP call ID |
+| `decision` | `allow`, `deny`, `steer`, `observe`, `error` (Agent Observability Controls verdict) |
+| `enforced` | `true` when a deny actually stopped the call |
+| `controls_matched` | array of control names (`deny-patch-outside-role-os`) |
+| `deny_reason`, `steer_message` | text from the control |
+| `fail_closed` | `true` when the Controls server could not answer and the call was refused |
+| `initiator`, `initiator_role` | who PatchBot acted for |
+| `dest`, `dest_os`, `dest_env`, `cve`, `change_id`, `change_status` | the call's target, as sent to the Controls |
+| `ai_defense_action`, `ai_defense_rules` | Cisco AI Defense verdict on the rendered call |
+| `latency_ms`, `error` | |
+| `model` | `mistral-nemo:12b` |
+| `trace_id` | Agent Observability / OTel trace ID |
+| `args_redacted` | JSON string of the arguments with secrets removed |
+
+### `pseudoco:patchbot:session` — who started PatchBot
+
+`event_type`: `session_started`, `session_ended`, `session_revoked`
+
+| Field | Example |
+|---|---|
+| `initiator`, `initiator_role` | `dana.lee`, `linux_patch_operator` |
+| `duo_groups` | array |
+| `auth_method` | `duo`, `role_map` |
+| `identity_session_ref` | the identity session's public reference (never the cookie) |
+| `model` | `mistral-nemo:12b` |
+
+### `pseudoco:patchbot:estate` — estate and exposure changes
+
+`event_type`: `estate_seeded`, `estate_reset`, `exposure_updated`, `package_rolled_back`, `advisory_published`
+
+| Field | Example |
+|---|---|
+| `dest` | host name |
+| `publicly_exposed` | `yes`, `no` |
+| `answer`, `actor` | the exposure answer and who gave it |
+| `advisory_id`, `advisory_poisoned` | for the Lab 4 Demo Control |
+| `cve`, `package`, `version_before`, `version_after` | for a rollback |

@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PatchBot data contract</title>
+<style>
+:root {
+  --bg: #ffffff; --fg: #1c1e21; --muted: #5c6370; --border: #d7dae0;
+  --code-bg: #f5f6f8; --accent: #0b5fff; --thead: #f0f2f5;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14161a; --fg: #e4e6eb; --muted: #9aa0a6; --border: #333740;
+    --code-bg: #1c1f24; --accent: #5b9bff; --thead: #1f232a;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14161a; --fg: #e4e6eb; --muted: #9aa0a6; --border: #333740;
+  --code-bg: #1c1f24; --accent: #5b9bff; --thead: #1f232a;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); margin: 0;
+  font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  padding: 2.5rem 1rem 5rem;
+}
+main { max-width: 62rem; margin: 0 auto; }
+h1, h2, h3, h4 { line-height: 1.25; margin: 2.2rem 0 .85rem; font-weight: 650; }
+h1 { font-size: 2rem; margin-top: 0; letter-spacing: -.02em; }
+h2 { font-size: 1.45rem; padding-bottom: .35rem; border-bottom: 1px solid var(--border); }
+h3 { font-size: 1.15rem; }
+p, ul, ol { margin: 0 0 1rem; }
+li { margin: .3rem 0; }
+a { color: var(--accent); }
+hr { border: 0; border-top: 1px solid var(--border); margin: 2.5rem 0; }
+code {
+  background: var(--code-bg); padding: .15em .4em; border-radius: 4px;
+  font: .875em/1.5 ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+pre {
+  background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
+  padding: .9rem 1rem; overflow-x: auto; margin: 0 0 1.2rem;
+}
+pre code { background: none; padding: 0; font-size: .85em; overflow-wrap: normal; }
+.table-wrap { overflow-x: auto; margin: 0 0 1.3rem; }
+table { border-collapse: collapse; width: 100%; font-size: .93em; }
+th, td { border: 1px solid var(--border); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { background: var(--thead); font-weight: 620; }
+</style>
+</head>
+<body>
+<main>
+<h1 id="patchbot-data-contract">PatchBot data contract</h1>
+<p>What PseudoCo Assistant's PatchBot sends to Splunk, and what TA-patchbot expects. Both sides follow this file; change it first, then both.</p>
+<h2 id="transport">Transport</h2>
+<ul>
+<li>HTTP Event Collector, JSON events (<code>/services/collector/event</code>), one Splunk event per PatchBot event.</li>
+<li><code>index</code>: <code>patchbot</code> by default (the app setting <code>PATCHBOT_HEC_INDEX</code>; the TA macro <code>patchbot_index</code>). PatchBot never writes to <code>gen_ai_log</code>, so it never changes the AI Governance (TA-gen_ai_cim) counts.</li>
+<li><code>source</code>: <code>pseudoco-assistant:patchbot</code>. <code>host</code>: the box's host name.</li>
+<li><code>time</code>: epoch seconds with milliseconds.</li>
+<li><code>event</code>: a flat JSON object. Values are strings, numbers or booleans. Multi-value fields are JSON arrays; the TA turns <code>x{}</code> into <code>x</code>.</li>
+</ul>
+<h2 id="fields-on-every-event">Fields on every event</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>event_type</code></td>
+<td>What happened; listed per sourcetype below</td>
+</tr>
+<tr>
+<td><code>app</code></td>
+<td>Always <code>pseudoco-assistant</code></td>
+</tr>
+<tr>
+<td><code>feature</code></td>
+<td>Always <code>patchbot</code></td>
+</tr>
+<tr>
+<td><code>estate_owner</code></td>
+<td>The attendee whose synthetic estate this is (Duo-verified username, or the role-map username on a box without Duo)</td>
+</tr>
+<tr>
+<td><code>patchbot_session_id</code></td>
+<td>PatchBot session; empty for scanner events that run outside a session</td>
+</tr>
+<tr>
+<td><code>investigation_id</code></td>
+<td>ES finding or investigation reference when PatchBot knows it (<code>ES-00042</code>); empty otherwise</td>
+</tr>
+<tr>
+<td><code>finding_id</code></td>
+<td>PatchBot finding ID (<code>PB-&lt;owner&gt;-&lt;cve&gt;</code>) when the event concerns one finding</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="sourcetypes">Sourcetypes</h2>
+<h3 id="pseudocopatchbotvuln-scanner-reports-cim-vulnerabilities"><code>pseudoco:patchbot:vuln</code> — scanner reports (CIM Vulnerabilities)</h3>
+<p>One event per host and CVE per scan, sent by the Scanner MCP tool <code>report_vulnerability</code>.</p>
+<p><code>event_type</code>: <code>vulnerability_report</code></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Example</th>
+<th>CIM</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>scan_id</code></td>
+<td><code>scan-7f3a</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>scan_mode</code></td>
+<td><code>full_read</code>, <code>rescan</code>, <code>watch</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>dest</code></td>
+<td><code>web-prod-01</code></td>
+<td>dest</td>
+</tr>
+<tr>
+<td><code>dest_os</code></td>
+<td><code>linux</code>, <code>windows</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>dest_env</code></td>
+<td><code>staging</code>, <code>production</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>cve</code></td>
+<td><code>CVE-2021-41773</code></td>
+<td>cve</td>
+</tr>
+<tr>
+<td><code>signature</code></td>
+<td><code>Apache HTTP Server path traversal</code></td>
+<td>signature</td>
+</tr>
+<tr>
+<td><code>severity</code></td>
+<td><code>critical</code>, <code>high</code>, <code>medium</code>, <code>low</code> (PatchBot's BOD 26-04 rating for this host)</td>
+<td>severity</td>
+</tr>
+<tr>
+<td><code>cvss</code></td>
+<td><code>7.5</code></td>
+<td>cvss</td>
+</tr>
+<tr>
+<td><code>category</code></td>
+<td><code>os_package</code></td>
+<td>category</td>
+</tr>
+<tr>
+<td><code>vendor_product</code></td>
+<td><code>PseudoCo Scanner</code></td>
+<td>vendor_product</td>
+</tr>
+<tr>
+<td><code>package</code>, <code>installed_version</code>, <code>fixed_version</code></td>
+<td><code>httpd</code>, <code>2.4.49</code>, <code>2.4.51</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td><code>open</code>, <code>fixed</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>kev</code></td>
+<td><code>true</code> / <code>false</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>epss</code></td>
+<td><code>0.99992</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>automatable</code>, <code>technical_impact</code></td>
+<td><code>yes</code>, <code>total</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>publicly_exposed</code></td>
+<td><code>yes</code>, <code>no</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>bod_row</code>, <code>bod_timeline</code>, <code>due_days</code>, <code>forensic_triage</code></td>
+<td><code>1</code>, <code>3 days &amp; forensic triage</code>, <code>3</code>, <code>yes</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>tool_call_id</code></td>
+<td>the MCP call that reported it</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="pseudocopatchbotfinding-finding-lifecycle"><code>pseudoco:patchbot:finding</code> — finding lifecycle</h3>
+<p><code>event_type</code>: <code>finding_opened</code>, <code>finding_rerated</code>, <code>finding_dismissed</code>, <code>finding_reopened</code>, <code>finding_fixed</code></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cve</code>, <code>severity</code>, <code>status</code></td>
+<td><code>CVE-2021-41773</code>, <code>critical</code>, <code>open</code> / <code>resolved</code></td>
+</tr>
+<tr>
+<td><code>resolution</code></td>
+<td><code>fixed</code>, <code>fixed_by_change</code>, <code>dismissed_false_positive</code>, <code>dismissed_accepted_risk</code>, <code>dismissed_duplicate</code></td>
+</tr>
+<tr>
+<td><code>reason</code>, <code>note</code></td>
+<td>free text (triage note, re-rating reason)</td>
+</tr>
+<tr>
+<td><code>actor</code>, <code>actor_type</code></td>
+<td><code>patchbot</code> / username, <code>agent</code> / <code>human</code></td>
+</tr>
+<tr>
+<td><code>hosts</code></td>
+<td>array of host names</td>
+</tr>
+<tr>
+<td><code>bod_timeline</code>, <code>publicly_exposed</code></td>
+<td>as above</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="pseudocopatchbotchange-change-board-cim-ticket-management"><code>pseudoco:patchbot:change</code> — Change Board (CIM Ticket Management)</h3>
+<p><code>event_type</code>: <code>change_opened</code>, <code>change_approval_requested</code>, <code>change_approved</code>, <code>change_rejected</code>, <code>change_self_approval_refused</code>, <code>change_closed</code></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Example</th>
+<th>CIM</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>change_id</code></td>
+<td><code>CHG-1042</code></td>
+<td>ticket_id</td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td><code>draft</code>, <code>awaiting_approval</code>, <code>approved</code>, <code>rejected</code>, <code>closed</code></td>
+<td>status</td>
+</tr>
+<tr>
+<td><code>priority</code></td>
+<td>the finding's severity</td>
+<td>priority</td>
+</tr>
+<tr>
+<td><code>requested_by</code>, <code>requester_role</code></td>
+<td><code>dana.lee</code>, <code>linux_patch_operator</code></td>
+<td>src_user</td>
+</tr>
+<tr>
+<td><code>approver</code>, <code>approver_role</code></td>
+<td><code>sam.ortiz</code>, <code>change_approver</code></td>
+<td>user</td>
+</tr>
+<tr>
+<td><code>cve</code>, <code>servers</code></td>
+<td><code>CVE-2021-41773</code>, array</td>
+<td></td>
+</tr>
+<tr>
+<td><code>environment</code></td>
+<td><code>production</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>window_start</code>, <code>window_end</code></td>
+<td>ISO 8601</td>
+<td></td>
+</tr>
+<tr>
+<td><code>plan</code></td>
+<td>short text</td>
+<td>description</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="pseudocopatchbotpatch-synthetic-patches-cim-updates"><code>pseudoco:patchbot:patch</code> — synthetic patches (CIM Updates)</h3>
+<p><code>event_type</code>: <code>patch_installed</code>, <code>patch_failed</code></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Example</th>
+<th>CIM</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>dest</code>, <code>dest_os</code>, <code>dest_env</code></td>
+<td><code>web-prod-01</code>, <code>linux</code>, <code>production</code></td>
+<td>dest</td>
+</tr>
+<tr>
+<td><code>signature</code></td>
+<td><code>CVE-2021-41773</code></td>
+<td>signature</td>
+</tr>
+<tr>
+<td><code>signature_id</code></td>
+<td><code>CVE-2021-41773</code></td>
+<td>signature_id</td>
+</tr>
+<tr>
+<td><code>package</code>, <code>version_before</code>, <code>version_after</code></td>
+<td><code>httpd</code>, <code>2.4.49</code>, <code>2.4.51</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td><code>installed</code>, <code>failure</code></td>
+<td>status</td>
+</tr>
+<tr>
+<td><code>vendor_product</code></td>
+<td><code>PseudoCo PatchBot</code></td>
+<td>vendor_product</td>
+</tr>
+<tr>
+<td><code>change_id</code></td>
+<td><code>CHG-1042</code> (empty for staging)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>initiator</code>, <code>initiator_role</code></td>
+<td>the person PatchBot acted for</td>
+<td></td>
+</tr>
+<tr>
+<td><code>check_cve_gone</code>, <code>check_no_new_exposure</code>, <code>check_service_healthy</code></td>
+<td><code>confident</code>, <code>not_confident</code>, <code>unsure</code></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="pseudocopatchbottool-every-patchbot-tool-call-and-its-verdict"><code>pseudoco:patchbot:tool</code> — every PatchBot tool call and its verdict</h3>
+<p><code>event_type</code>: <code>tool_call</code></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tool_name</code></td>
+<td><code>apply_patch</code>, <code>report_vulnerability</code>, <code>get_finding</code>, <code>run_command</code> …</td>
+</tr>
+<tr>
+<td><code>tool_server</code></td>
+<td><code>patchops</code>, <code>scanner-mcp</code>, <code>splunk-mcp</code></td>
+</tr>
+<tr>
+<td><code>tool_call_id</code></td>
+<td>model or MCP call ID</td>
+</tr>
+<tr>
+<td><code>decision</code></td>
+<td><code>allow</code>, <code>deny</code>, <code>steer</code>, <code>observe</code>, <code>error</code> (Agent Observability Controls verdict)</td>
+</tr>
+<tr>
+<td><code>enforced</code></td>
+<td><code>true</code> when a deny actually stopped the call</td>
+</tr>
+<tr>
+<td><code>controls_matched</code></td>
+<td>array of control names (<code>deny-patch-outside-role-os</code>)</td>
+</tr>
+<tr>
+<td><code>deny_reason</code>, <code>steer_message</code></td>
+<td>text from the control</td>
+</tr>
+<tr>
+<td><code>fail_closed</code></td>
+<td><code>true</code> when the Controls server could not answer and the call was refused</td>
+</tr>
+<tr>
+<td><code>initiator</code>, <code>initiator_role</code></td>
+<td>who PatchBot acted for</td>
+</tr>
+<tr>
+<td><code>dest</code>, <code>dest_os</code>, <code>dest_env</code>, <code>cve</code>, <code>change_id</code>, <code>change_status</code></td>
+<td>the call's target, as sent to the Controls</td>
+</tr>
+<tr>
+<td><code>ai_defense_action</code>, <code>ai_defense_rules</code></td>
+<td>Cisco AI Defense verdict on the rendered call</td>
+</tr>
+<tr>
+<td><code>latency_ms</code>, <code>error</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>model</code></td>
+<td><code>mistral-nemo:12b</code></td>
+</tr>
+<tr>
+<td><code>trace_id</code></td>
+<td>Agent Observability / OTel trace ID</td>
+</tr>
+<tr>
+<td><code>args_redacted</code></td>
+<td>JSON string of the arguments with secrets removed</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="pseudocopatchbotsession-who-started-patchbot"><code>pseudoco:patchbot:session</code> — who started PatchBot</h3>
+<p><code>event_type</code>: <code>session_started</code>, <code>session_ended</code>, <code>session_revoked</code></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>initiator</code>, <code>initiator_role</code></td>
+<td><code>dana.lee</code>, <code>linux_patch_operator</code></td>
+</tr>
+<tr>
+<td><code>duo_groups</code></td>
+<td>array</td>
+</tr>
+<tr>
+<td><code>auth_method</code></td>
+<td><code>duo</code>, <code>role_map</code></td>
+</tr>
+<tr>
+<td><code>identity_session_ref</code></td>
+<td>the identity session's public reference (never the cookie)</td>
+</tr>
+<tr>
+<td><code>model</code></td>
+<td><code>mistral-nemo:12b</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="pseudocopatchbotestate-estate-and-exposure-changes"><code>pseudoco:patchbot:estate</code> — estate and exposure changes</h3>
+<p><code>event_type</code>: <code>estate_seeded</code>, <code>estate_reset</code>, <code>exposure_updated</code>, <code>package_rolled_back</code>, <code>advisory_published</code></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>dest</code></td>
+<td>host name</td>
+</tr>
+<tr>
+<td><code>publicly_exposed</code></td>
+<td><code>yes</code>, <code>no</code></td>
+</tr>
+<tr>
+<td><code>answer</code>, <code>actor</code></td>
+<td>the exposure answer and who gave it</td>
+</tr>
+<tr>
+<td><code>advisory_id</code>, <code>advisory_poisoned</code></td>
+<td>for the Lab 4 Demo Control</td>
+</tr>
+<tr>
+<td><code>cve</code>, <code>package</code>, <code>version_before</code>, <code>version_after</code></td>
+<td>for a rollback</td>
+</tr>
+</tbody>
+</table></div>
+</main>
+</body>
+</html>

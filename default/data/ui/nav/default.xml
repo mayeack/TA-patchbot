@@ -1,0 +1,9 @@
+<nav search_view="search" color="#3C444D">
+  <view name="TA-patchbot_home" default="true" label="Home" />
+  <view name="patchbot_exposure_pipeline" label="Exposure and Patch Pipeline" />
+  <view name="patchbot_initiators_roles" label="Initiators and Roles" />
+  <view name="patchbot_tool_policy" label="Tool-Call Policy" />
+  <view name="patchbot_tool_calls" label="Agent Tool Calls" />
+  <view name="patchbot_change_chain" label="Change Chain" />
+  <a href="/app/TA-patchbot/search?q=search%20%60patchbot_events%60">Search</a>
+</nav>
