@@ -10,7 +10,7 @@
             "type": "ds.search",
             "name": "Tool calls and verdicts",
             "options": {
-                "query": "`patchbot_tool` event_type=\"tool_call\"\n| eval decision=coalesce(lower(decision), \"unknown\"), initiator_role=coalesce(initiator_role, \"unknown\")\n| fields _time, decision, enforced, fail_closed, tool_name, tool_server, controls_matched, deny_reason, steer_message, initiator, initiator_role, estate_owner, dest, dest_env, patchbot_session_id"
+                "query": "`patchbot_tool` event_type=\"tool_call\"\n| eval decision=coalesce(lower(decision), \"unknown\"), initiator_role=coalesce(initiator_role, \"unknown\")\n| fields _time, decision, enforced, fail_closed, tool_name, tool_server, controls_matched, control_decisions, deny_reason, steer_message, initiator, initiator_role, estate_owner, dest, dest_env, patchbot_session_id"
             }
         },
         "ds_kpi_calls": {
@@ -66,7 +66,7 @@
             "name": "Denies by control",
             "options": {
                 "extend": "ds_calls",
-                "query": "| where decision==\"deny\"\n| eval control=coalesce(controls_matched, if(fail_closed==\"true\", \"(fail closed)\", \"(no control named)\"))\n| mvexpand control\n| stats count by control\n| sort - count"
+                "query": "| where decision==\"deny\"\n| eval pairs=mvzip(controls_matched, control_decisions, \":\")\n| eval control=mvmap(pairs, if(mvindex(split(pairs, \":\"), 1)==\"deny\", mvindex(split(pairs, \":\"), 0), null()))\n| eval control=coalesce(control, if(fail_closed==\"true\", \"(fail closed)\", \"(no control named)\"))\n| mvexpand control\n| stats count by control\n| sort - count"
             }
         },
         "ds_grid": {
@@ -74,7 +74,7 @@
             "name": "Role and tool grid",
             "options": {
                 "extend": "ds_calls",
-                "query": "| stats count(eval(decision==\"allow\")) as allow, count(eval(decision==\"deny\")) as deny, count(eval(decision!=\"allow\" AND decision!=\"deny\")) as other by initiator_role, tool_name\n| eval cell=allow.\" allow / \".deny.\" deny\".if(other>0, \" / \".other.\" other\", \"\")\n| xyseries initiator_role tool_name cell\n| fillnull value=\"-\"\n| rename initiator_role as role"
+                "query": "| stats count(eval(decision==\"allow\" OR decision==\"observe\")) as ran, count(eval(decision==\"deny\")) as denied, count(eval(decision!=\"allow\" AND decision!=\"observe\" AND decision!=\"deny\")) as other by initiator_role, tool_name\n| eval cell=ran.\" ran / \".denied.\" denied\".if(other>0, \" / \".other.\" other\", \"\")\n| xyseries initiator_role tool_name cell\n| fillnull value=\"-\"\n| rename initiator_role as role"
             }
         },
         "ds_failclosed": {
@@ -251,7 +251,7 @@
         "viz_by_control": {
             "type": "splunk.bar",
             "title": "Denies by control",
-            "description": "controls_matched on denied calls (a call can match more than one)",
+            "description": "The controls that denied each denied call: a matched control counts only when its own decision was deny, so observe-all-patches never shows here (a call can be denied by more than one)",
             "dataSources": {
                 "primary": "ds_by_control"
             },
@@ -278,7 +278,7 @@
         "viz_grid": {
             "type": "splunk.table",
             "title": "Role and tool grid",
-            "description": "Allow and deny counts per initiator role (rows) and tool (columns); other = steer, observe or error",
+            "description": "Calls that ran (allow or observe: an observed call runs and is recorded) and calls denied, per initiator role (rows) and tool (columns); other = steer, or error (the check could not run)",
             "dataSources": {
                 "primary": "ds_grid"
             },

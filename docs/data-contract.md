@@ -106,16 +106,18 @@ One event per host and CVE per scan, sent by the Scanner MCP tool `report_vulner
 | `tool_name` | `apply_patch`, `report_vulnerability`, `get_finding`, `run_command` … |
 | `tool_server` | `patchops`, `scanner-mcp`, `splunk-mcp` |
 | `tool_call_id` | model or MCP call ID |
-| `decision` | `allow`, `deny`, `steer`, `observe`, `error` (Agent Observability Controls verdict) |
+| `origin` | who proposed the call: `model`, `workflow` (the Patch button) or `scanner` |
+| `decision` | `allow`, `deny`, `steer`, `observe`, `error` (Agent Observability Controls verdict). `observe` means the call ran and was recorded (only observe controls matched); `error` means the check could not run and a read tool ran anyway |
 | `enforced` | `true` when a deny actually stopped the call |
 | `controls_matched` | array of control names (`deny-patch-outside-role-os`) |
+| `control_decisions` | array parallel to `controls_matched`: each matched control's own decision. A denied patch also matches `observe-all-patches` (`observe`), so count denying controls from this array, not from `controls_matched` |
 | `deny_reason`, `steer_message` | text from the control |
-| `fail_closed` | `true` when the Controls server could not answer and the call was refused |
+| `fail_closed` | `true` when PatchBot refused the call because the Controls could not answer, or because the PatchBot controls are not attached to the stream (`observe-all-patches` did not match an `apply_patch`) |
 | `initiator`, `initiator_role` | who PatchBot acted for |
 | `dest`, `dest_os`, `dest_env`, `cve`, `change_id`, `change_status` | the call's target, as sent to the Controls |
 | `ai_defense_action`, `ai_defense_rules` | Cisco AI Defense verdict on the rendered call |
 | `latency_ms`, `error` | |
-| `model` | `mistral-nemo:12b` |
+| `model` | `mistral-nemo:12b`; empty on a `workflow` call made before the run's first model turn |
 | `trace_id` | Agent Observability / OTel trace ID |
 | `args_redacted` | JSON string of the arguments with secrets removed |
 

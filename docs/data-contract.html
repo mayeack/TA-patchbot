@@ -386,8 +386,12 @@ th { background: var(--thead); font-weight: 620; }
 <td>model or MCP call ID</td>
 </tr>
 <tr>
+<td><code>origin</code></td>
+<td>who proposed the call: <code>model</code>, <code>workflow</code> (the Patch button) or <code>scanner</code></td>
+</tr>
+<tr>
 <td><code>decision</code></td>
-<td><code>allow</code>, <code>deny</code>, <code>steer</code>, <code>observe</code>, <code>error</code> (Agent Observability Controls verdict)</td>
+<td><code>allow</code>, <code>deny</code>, <code>steer</code>, <code>observe</code>, <code>error</code> (Agent Observability Controls verdict). <code>observe</code> means the call ran and was recorded (only observe controls matched); <code>error</code> means the check could not run and a read tool ran anyway</td>
 </tr>
 <tr>
 <td><code>enforced</code></td>
@@ -398,12 +402,16 @@ th { background: var(--thead); font-weight: 620; }
 <td>array of control names (<code>deny-patch-outside-role-os</code>)</td>
 </tr>
 <tr>
+<td><code>control_decisions</code></td>
+<td>array parallel to <code>controls_matched</code>: each matched control's own decision. A denied patch also matches <code>observe-all-patches</code> (<code>observe</code>), so count denying controls from this array, not from <code>controls_matched</code></td>
+</tr>
+<tr>
 <td><code>deny_reason</code>, <code>steer_message</code></td>
 <td>text from the control</td>
 </tr>
 <tr>
 <td><code>fail_closed</code></td>
-<td><code>true</code> when the Controls server could not answer and the call was refused</td>
+<td><code>true</code> when PatchBot refused the call because the Controls could not answer, or because the PatchBot controls are not attached to the stream (<code>observe-all-patches</code> did not match an <code>apply_patch</code>)</td>
 </tr>
 <tr>
 <td><code>initiator</code>, <code>initiator_role</code></td>
@@ -423,7 +431,7 @@ th { background: var(--thead); font-weight: 620; }
 </tr>
 <tr>
 <td><code>model</code></td>
-<td><code>mistral-nemo:12b</code></td>
+<td><code>mistral-nemo:12b</code>; empty on a <code>workflow</code> call made before the run's first model turn</td>
 </tr>
 <tr>
 <td><code>trace_id</code></td>

@@ -74,7 +74,7 @@
             "name": "Top tools",
             "options": {
                 "extend": "ds_calls",
-                "query": "| stats count as calls, count(eval(decision==\"allow\")) as allow, count(eval(decision==\"deny\")) as deny, count(eval(decision==\"steer\")) as steer, sum(is_error) as errors, median(latency_ms) as p50_ms, perc95(latency_ms) as p95_ms by tool_server, tool_name\n| eval p50_ms=round(p50_ms, 0), p95_ms=round(p95_ms, 0)\n| sort - calls\n| head 15"
+                "query": "| stats count as calls, count(eval(decision==\"allow\")) as allow, count(eval(decision==\"observe\")) as observe, count(eval(decision==\"deny\")) as deny, count(eval(decision==\"steer\")) as steer, sum(is_error) as errors, median(latency_ms) as p50_ms, perc95(latency_ms) as p95_ms by tool_server, tool_name\n| eval p50_ms=round(p50_ms, 0), p95_ms=round(p95_ms, 0)\n| sort - calls\n| head 15"
             }
         },
         "ds_ai_defense": {
