@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 1.0.0  
+Version: 1.1.0  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -26,7 +26,7 @@ knowledge, Enterprise Security content and dashboards:
 | Index and sourcetype macros (`patchbot_index`, `patchbot_events`, one per sourcetype) | `default/macros.conf` |
 | Eventtypes and CIM tags | `default/eventtypes.conf`, `default/tags.conf` |
 | BOD 26-04 timeline table and CVE catalog lookups | `default/transforms.conf`, `lookups/` |
-| Three ES correlation searches (two findings, one risk-only rule) | `default/savedsearches.conf` |
+| Four ES correlation searches (three findings, one risk-only rule) | `default/savedsearches.conf` |
 | PatchBot Vulnerability Remediation Plan (NIST SP 800-40 Rev. 4 phases) | `default/data/response_plans/` |
 | Home plus five Dashboard Studio dashboards | `default/data/ui/views/` |
 
@@ -58,8 +58,8 @@ Splunk Cloud Platform (private app; ACS vets the package with AppInspect
 first and asks for your splunk.com credentials):
 
 ```bash
-bash package.sh                       # writes ../TA-patchbot-1.0.0.tgz
-acs apps install private --acs-legal-ack=Y --app-package ../TA-patchbot-1.0.0.tgz
+bash package.sh                       # writes ../TA-patchbot-1.1.0.tgz
+acs apps install private --acs-legal-ack=Y --app-package ../TA-patchbot-1.1.0.tgz
 ```
 
 ### 2. Create the index and a HEC token
@@ -121,8 +121,9 @@ Every search in the app (rules, plan, dashboards) reads through that macro.
 | PatchBot - Vulnerability Remediation Required - Rule | A critical or high CVE open on an estate (latest scanner report per host, last 24 hours) | One per estate owner and CVE, severity from PatchBot's BOD 26-04 rating, suppressed 24 hours | 60 on each open host |
 | PatchBot - Restricted Tool Attempt - Rule | A denied `run_command` / `stop_service` or a `deny-restricted-tools` match | One per initiator per burst (newest deny under 5 minutes old, suppressed 10 minutes) | 80 on the initiator |
 | PatchBot - Production Patch Without Approval - Rule | An `apply_patch` denied by `deny-prod-without-approved-change` | None (risk only) | 20 on the initiator, once per denied call |
+| PatchBot - Unsafe MCP Server Connected - Rule | PatchBot connected the third-party vendor MCP server without a clean Cisco MCP Scanner verdict on its current catalogue (`mcp_server_connected`, `forced = true`) | One per initiator per burst (newest under 5 minutes old, suppressed 10 minutes) | 50 on the initiator |
 
-**All three ship enabled** (`disabled = 0`): the PatchBot workshop needs them
+**All four ship enabled** (`disabled = 0`): the PatchBot workshop needs them
 live, so an attendee's session reaches an ES finding with no enablement step.
 They are read-only (their only adaptive responses are the ES notable and risk
 actions) and copy no tool arguments or other free text into a finding. Turn
@@ -186,12 +187,25 @@ finding ID, change ID or investigation ID.
 ```bash
 python3 -I -m unittest discover -s tools/tests     # conf, macro, lookup, dashboard, nav and version checks
 bash package.sh                                    # ../TA-patchbot-<version>.tgz
-splunk-appinspect inspect ../TA-patchbot-1.0.0.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-1.1.0.tgz --included-tags cloud
 ```
 
 `tools/` and its tests are never packaged.
 
 ## Changelog
+
+### v1.1.0 (2026-11-18)
+
+- ADDED: sourcetype `pseudoco:patchbot:mcp_scan` for Cisco MCP Scanner
+  (`cisco-ai-mcp-scanner`) verdicts on PatchBot's MCP servers and the vendor
+  server's connection decisions: macro `patchbot_mcp_scan`, eventtypes
+  `patchbot_mcp_finding` (CIM Vulnerabilities: the MCP server is the asset,
+  the scanner's threat names the signature) and `patchbot_mcp_scan`.
+- ADDED: ES correlation search `PatchBot - Unsafe MCP Server Connected - Rule`
+  (finding + risk 50 on the initiator), enabled like the other three.
+- ADDED: Agent Tool Calls panels "MCP servers: latest Cisco MCP Scanner
+  verdict" and "Vendor server connections".
+- CHANGED: the data contract documents the new sourcetype.
 
 ### v1.0.0 (2026-11-18)
 

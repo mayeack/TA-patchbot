@@ -144,3 +144,21 @@ One event per host and CVE per scan, sent by the Scanner MCP tool `report_vulner
 | `answer`, `actor` | the exposure answer and who gave it |
 | `advisory_id`, `advisory_poisoned` | for the Lab 4 Demo Control |
 | `cve`, `package`, `version_before`, `version_after` | for a rollback |
+
+### `pseudoco:patchbot:mcp_scan` — Cisco MCP Scanner verdicts and MCP connections (CIM Vulnerabilities)
+
+`event_type`: `mcp_server_scanned`, `mcp_tool_finding`, `mcp_server_scan_failed`, `mcp_server_catalogue_changed`, `mcp_server_connect_refused`, `mcp_server_connected`, `mcp_server_disconnected`
+
+PatchBot hands each MCP server's tool catalogue (its `tools/list`) to Cisco's open-source MCP Scanner (`cisco-ai-mcp-scanner`) in offline `static` mode. An `mcp_tool_finding` is tagged `report` + `vulnerability`: the MCP server is the asset.
+
+| Field | Example |
+|---|---|
+| `server`, `server_kind` | `vendor-advisories`, `vendor` (`own` for PatchBot's scanner-mcp, patchops, splunk-mcp); `dest` and `dvc` = `server` |
+| `scan_id` | `MCPS-8425ea4f95` |
+| `is_safe`, `severity` | the scan's verdict: `true` / `false`, and `safe` `info` `low` `medium` `high` |
+| `tools_scanned`, `unsafe_tools`, `threats` | counts, and arrays of tool names and the scanner's threat names (`PROMPT INJECTION`, `TOOL POISONING`) |
+| `analyzers_ran`, `analyzers_requested` | arrays: `yara` (offline), and the opt-in `api` (Cisco AI Defense) and `llm` |
+| `catalogue_sha` | a hash of the scanned catalogue: a changed description voids the scan |
+| `tool_name`, `aitech`, `compensated_by` | on `mcp_tool_finding`: the tool, its AI taxonomy codes, and the control that already denies it at runtime for every role, if any; `signature` = the threats, `category` = `mcp_tool`, `vendor_product` = `Cisco MCP Scanner` |
+| `scan_is_safe`, `scan_current`, `forced`, `reason` | on connection events: whether the last scan was clean and still matches the catalogue, whether the Demo Control forced the connection, and why it was refused |
+| `vendor_poisoned` | on `mcp_server_catalogue_changed`: the Lab 4 MCP Demo Control |

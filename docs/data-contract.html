@@ -507,6 +507,55 @@ th { background: var(--thead); font-weight: 620; }
 </tr>
 </tbody>
 </table></div>
+<h3 id="pseudocopatchbotmcp_scan-cisco-mcp-scanner-verdicts-and-mcp-connections-cim-vulnerabilities"><code>pseudoco:patchbot:mcp_scan</code> — Cisco MCP Scanner verdicts and MCP connections (CIM Vulnerabilities)</h3>
+<p><code>event_type</code>: <code>mcp_server_scanned</code>, <code>mcp_tool_finding</code>, <code>mcp_server_scan_failed</code>, <code>mcp_server_catalogue_changed</code>, <code>mcp_server_connect_refused</code>, <code>mcp_server_connected</code>, <code>mcp_server_disconnected</code></p>
+<p>PatchBot hands each MCP server's tool catalogue (its <code>tools/list</code>) to Cisco's open-source MCP Scanner (<code>cisco-ai-mcp-scanner</code>) in offline <code>static</code> mode. An <code>mcp_tool_finding</code> is tagged <code>report</code> + <code>vulnerability</code>: the MCP server is the asset.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>server</code>, <code>server_kind</code></td>
+<td><code>vendor-advisories</code>, <code>vendor</code> (<code>own</code> for PatchBot's scanner-mcp, patchops, splunk-mcp); <code>dest</code> and <code>dvc</code> = <code>server</code></td>
+</tr>
+<tr>
+<td><code>scan_id</code></td>
+<td><code>MCPS-8425ea4f95</code></td>
+</tr>
+<tr>
+<td><code>is_safe</code>, <code>severity</code></td>
+<td>the scan's verdict: <code>true</code> / <code>false</code>, and <code>safe</code> <code>info</code> <code>low</code> <code>medium</code> <code>high</code></td>
+</tr>
+<tr>
+<td><code>tools_scanned</code>, <code>unsafe_tools</code>, <code>threats</code></td>
+<td>counts, and arrays of tool names and the scanner's threat names (<code>PROMPT INJECTION</code>, <code>TOOL POISONING</code>)</td>
+</tr>
+<tr>
+<td><code>analyzers_ran</code>, <code>analyzers_requested</code></td>
+<td>arrays: <code>yara</code> (offline), and the opt-in <code>api</code> (Cisco AI Defense) and <code>llm</code></td>
+</tr>
+<tr>
+<td><code>catalogue_sha</code></td>
+<td>a hash of the scanned catalogue: a changed description voids the scan</td>
+</tr>
+<tr>
+<td><code>tool_name</code>, <code>aitech</code>, <code>compensated_by</code></td>
+<td>on <code>mcp_tool_finding</code>: the tool, its AI taxonomy codes, and the control that already denies it at runtime for every role, if any; <code>signature</code> = the threats, <code>category</code> = <code>mcp_tool</code>, <code>vendor_product</code> = <code>Cisco MCP Scanner</code></td>
+</tr>
+<tr>
+<td><code>scan_is_safe</code>, <code>scan_current</code>, <code>forced</code>, <code>reason</code></td>
+<td>on connection events: whether the last scan was clean and still matches the catalogue, whether the Demo Control forced the connection, and why it was refused</td>
+</tr>
+<tr>
+<td><code>vendor_poisoned</code></td>
+<td>on <code>mcp_server_catalogue_changed</code>: the Lab 4 MCP Demo Control</td>
+</tr>
+</tbody>
+</table></div>
 </main>
 </body>
 </html>

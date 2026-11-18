@@ -54,7 +54,7 @@ th { background: var(--thead); font-weight: 620; }
 <main>
 <h1 id="ta-patchbot">TA-patchbot</h1>
 <p><strong>Splunk Technology Add-on for PseudoCo Assistant's PatchBot</strong></p>
-<p>Version: 1.0.0<br />
+<p>Version: 1.1.0<br />
 Author: Splunk AI Governance Team<br />
 License: Apache 2.0</p>
 <hr />
@@ -92,7 +92,7 @@ knowledge, Enterprise Security content and dashboards:</p>
 <td><code>default/transforms.conf</code>, <code>lookups/</code></td>
 </tr>
 <tr>
-<td>Three ES correlation searches (two findings, one risk-only rule)</td>
+<td>Four ES correlation searches (three findings, one risk-only rule)</td>
 <td><code>default/savedsearches.conf</code></td>
 </tr>
 <tr>
@@ -125,8 +125,8 @@ $SPLUNK_HOME/bin/splunk restart
 </code></pre>
 <p>Splunk Cloud Platform (private app; ACS vets the package with AppInspect
 first and asks for your splunk.com credentials):</p>
-<pre><code class="language-bash">bash package.sh                       # writes ../TA-patchbot-1.0.0.tgz
-acs apps install private --acs-legal-ack=Y --app-package ../TA-patchbot-1.0.0.tgz
+<pre><code class="language-bash">bash package.sh                       # writes ../TA-patchbot-1.1.0.tgz
+acs apps install private --acs-legal-ack=Y --app-package ../TA-patchbot-1.1.0.tgz
 </code></pre>
 <h3 id="2-create-the-index-and-a-hec-token">2. Create the index and a HEC token</h3>
 <p>The app cannot create an index on Splunk Cloud, so both are provisioning
@@ -209,9 +209,15 @@ iseval = 0
 <td>None (risk only)</td>
 <td>20 on the initiator, once per denied call</td>
 </tr>
+<tr>
+<td>PatchBot - Unsafe MCP Server Connected - Rule</td>
+<td>PatchBot connected the third-party vendor MCP server without a clean Cisco MCP Scanner verdict on its current catalogue (<code>mcp_server_connected</code>, <code>forced = true</code>)</td>
+<td>One per initiator per burst (newest under 5 minutes old, suppressed 10 minutes)</td>
+<td>50 on the initiator</td>
+</tr>
 </tbody>
 </table></div>
-<p><strong>All three ship enabled</strong> (<code>disabled = 0</code>): the PatchBot workshop needs them
+<p><strong>All four ship enabled</strong> (<code>disabled = 0</code>): the PatchBot workshop needs them
 live, so an attendee's session reaches an ES finding with no enablement step.
 They are read-only (their only adaptive responses are the ES notable and risk
 actions) and copy no tool arguments or other free text into a finding. Turn
@@ -289,10 +295,23 @@ finding ID, change ID or investigation ID.</p>
 <h2 id="development">Development</h2>
 <pre><code class="language-bash">python3 -I -m unittest discover -s tools/tests     # conf, macro, lookup, dashboard, nav and version checks
 bash package.sh                                    # ../TA-patchbot-&lt;version&gt;.tgz
-splunk-appinspect inspect ../TA-patchbot-1.0.0.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-1.1.0.tgz --included-tags cloud
 </code></pre>
 <p><code>tools/</code> and its tests are never packaged.</p>
 <h2 id="changelog">Changelog</h2>
+<h3 id="v110-2026-11-18">v1.1.0 (2026-11-18)</h3>
+<ul>
+<li>ADDED: sourcetype <code>pseudoco:patchbot:mcp_scan</code> for Cisco MCP Scanner
+  (<code>cisco-ai-mcp-scanner</code>) verdicts on PatchBot's MCP servers and the vendor
+  server's connection decisions: macro <code>patchbot_mcp_scan</code>, eventtypes
+  <code>patchbot_mcp_finding</code> (CIM Vulnerabilities: the MCP server is the asset,
+  the scanner's threat names the signature) and <code>patchbot_mcp_scan</code>.</li>
+<li>ADDED: ES correlation search <code>PatchBot - Unsafe MCP Server Connected - Rule</code>
+  (finding + risk 50 on the initiator), enabled like the other three.</li>
+<li>ADDED: Agent Tool Calls panels "MCP servers: latest Cisco MCP Scanner
+  verdict" and "Vendor server connections".</li>
+<li>CHANGED: the data contract documents the new sourcetype.</li>
+</ul>
 <h3 id="v100-2026-11-18">v1.0.0 (2026-11-18)</h3>
 <ul>
 <li>ADDED: search-time normalization for the seven PatchBot sourcetypes:

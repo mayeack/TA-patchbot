@@ -35,10 +35,11 @@ DASHBOARDS = [('patchbot_exposure_pipeline', 'Exposure and Patch Pipeline'),
               ('patchbot_tool_policy', 'Tool-Call Policy'),
               ('patchbot_tool_calls', 'Agent Tool Calls'),
               ('patchbot_change_chain', 'Change Chain')]
-SOURCETYPES = ['vuln', 'finding', 'change', 'patch', 'tool', 'session', 'estate']
+SOURCETYPES = ['vuln', 'finding', 'change', 'patch', 'tool', 'session', 'estate', 'mcp_scan']
 RULES = ['PatchBot - Vulnerability Remediation Required - Rule',
          'PatchBot - Restricted Tool Attempt - Rule',
-         'PatchBot - Production Patch Without Approval - Rule']
+         'PatchBot - Production Patch Without Approval - Rule',
+         'PatchBot - Unsafe MCP Server Connected - Rule']
 # Index-time keys a search-time TA must not set (TRUNCATE is the one documented
 # exception, see default/props.conf).
 INDEX_TIME_KEYS = ('INDEXED_EXTRACTIONS', 'TIME_FORMAT', 'TIME_PREFIX', 'LINE_BREAKER', 'SHOULD_LINEMERGE',
@@ -212,7 +213,8 @@ class ConfTests(unittest.TestCase):
         expected = {'patchbot_vuln': {'report', 'vulnerability'}, 'patchbot_patch': {'update', 'status'},
                     'patchbot_change': {'ticketing', 'change'}, 'patchbot_session_start': {'authentication'},
                     'patchbot_tool_call': set(), 'patchbot_tool_denied': set(),
-                    'patchbot_finding_lifecycle': set(), 'patchbot_estate_change': set()}
+                    'patchbot_finding_lifecycle': set(), 'patchbot_estate_change': set(),
+                    'patchbot_mcp_finding': {'report', 'vulnerability'}, 'patchbot_mcp_scan': set()}
         self.assertEqual(sorted(eventtypes), sorted(expected))
         self.assertIn('decision="deny"', eventtypes['patchbot_tool_denied']['search'])
         for name, cim in expected.items():
@@ -259,7 +261,7 @@ class SavedSearchTests(unittest.TestCase):
         self.ss = read_conf('savedsearches.conf')
         self.text = read_text(os.path.join(DEFAULT, 'savedsearches.conf'))
 
-    def test_the_three_rules(self):
+    def test_the_four_rules(self):
         self.assertEqual(sorted(self.ss), sorted(RULES))
         for name in RULES:
             st = self.ss[name]
@@ -272,7 +274,13 @@ class SavedSearchTests(unittest.TestCase):
             for key in ('action.correlationsearch.metadata', 'action.correlationsearch.annotations',
                         'action.risk.param._risk'):
                 json.loads(st[key])
-        a, b, c = (self.ss[n] for n in RULES)
+        a, b, c, d = (self.ss[n] for n in RULES)
+        self.assertIn('forced="true"', d['search'])
+        self.assertEqual(d['alert.suppress.fields'], 'initiator')
+        self.assertEqual(json.loads(d['action.risk.param._risk']),
+                         [{'risk_object_field': 'initiator', 'risk_object_type': 'user', 'risk_score': 50}])
+        self.assertEqual(json.loads(d['action.correlationsearch.annotations'])['analytic_story'],
+                         ['PatchBot MCP Supply Chain'])
         self.assertEqual(a['action.correlationsearch.label'], 'PatchBot - Vulnerability Remediation Required')
         self.assertEqual(a['alert.suppress.fields'], 'estate_owner,cve')
         self.assertEqual(a['alert.suppress.period'], '86400s')
