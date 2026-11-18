@@ -81,7 +81,7 @@
             "type": "ds.search",
             "name": "Initiators with denied calls",
             "options": {
-                "query": "`patchbot_tool` event_type=\"tool_call\" decision=\"deny\"\n| stats count as denied_calls, values(initiator_role) as role, values(tool_name) as tools, values(controls_matched) as controls, dc(patchbot_session_id) as sessions, max(_time) as last_deny by initiator\n| sort - denied_calls\n| eval last_deny=strftime(last_deny, \"%Y-%m-%d %H:%M\")"
+                "query": "`patchbot_tool` event_type=\"tool_call\" decision=\"deny\"\n| eval pairs=mvzip(controls_matched, control_decisions, \":\"), denied_by=mvmap(pairs, if(mvindex(split(pairs, \":\"), 1)==\"deny\", mvindex(split(pairs, \":\"), 0), null()))\n| stats count as denied_calls, values(initiator_role) as role, values(tool_name) as tools, values(denied_by) as denied_by, dc(patchbot_session_id) as sessions, max(_time) as last_deny by initiator\n| sort - denied_calls\n| eval last_deny=strftime(last_deny, \"%Y-%m-%d %H:%M\")"
             }
         },
         "ds_session_table": {

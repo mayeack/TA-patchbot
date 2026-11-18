@@ -320,7 +320,7 @@
                 "underLabel": "last 24h",
                 "sparklineDisplay": "off",
                 "trendDisplay": "off",
-                "numberPrecision": 0
+                "numberPrecision": 1
             },
             "title": "Median hours to remediate"
         },
@@ -347,12 +347,12 @@
             "options": {
                 "backgroundColor": "#31373E",
                 "majorColor": "#FFFFFF",
-                "underLabel": "last 24h",
+                "underLabel": "under an approved change, last 24h",
                 "sparklineDisplay": "off",
                 "trendDisplay": "off",
                 "numberPrecision": 0
             },
-            "title": "Production patches under an approved change"
+            "title": "Prod patches with approval"
         },
         "viz_score_5": {
             "type": "splunk.singlevalue",

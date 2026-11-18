@@ -191,7 +191,7 @@
                 "underLabel": "median hours, finding opened to fixed",
                 "sparklineDisplay": "off",
                 "trendDisplay": "off",
-                "numberPrecision": 0
+                "numberPrecision": 1
             }
         },
         "viz_rect_open_by_timeline": {

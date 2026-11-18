@@ -436,7 +436,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(len(scores), 5)
         titles = [viz[k]['title'] for k in scores]
         self.assertEqual(titles, ['Open KEV findings', 'Median hours to remediate', 'Tool calls denied by policy',
-                                  'Production patches under an approved change', 'PatchBot sessions'])
+                                  'Prod patches with approval', 'PatchBot sessions'])
         self.assertEqual(len(set(pos[k]['y'] for k in scores)), 1)
 
     @staticmethod
