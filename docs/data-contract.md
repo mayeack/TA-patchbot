@@ -110,6 +110,7 @@ One event per host and CVE per scan, sent by the Scanner MCP tool `report_vulner
 | `status` | `installed`, `failure` | status |
 | `vendor_product` | `PseudoCo PatchBot` | vendor_product |
 | `change_id` | `CHG-1042` (empty for staging) | |
+| `change_model` | `standard` (pre-approved, template `SC-APACHE-SEC`) or `normal` (Change Board); empty without a change (2.0) | |
 | `initiator`, `initiator_role` | the person PatchBot acted for | |
 | `check_cve_gone`, `check_no_new_exposure`, `check_service_healthy` | `confident`, `not_confident`, `unsure` | |
 

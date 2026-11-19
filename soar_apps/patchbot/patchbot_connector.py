@@ -43,7 +43,8 @@ from phantom.base_connector import BaseConnector
 from patchbot_api import PatchBotClient, PatchBotError
 from patchbot_consts import (
     CHANGE_RE, CVE_RE, ES_ID_RE, MSG_CHANGE, MSG_CONFIG, MSG_HTTP, MSG_INVALID, MSG_REDIRECT, MSG_REQUIRED,
-    MSG_SCAN, MSG_TEST_OK, MSG_TOKEN, MSG_UNEXPECTED, OUTCOMES, REASON_LIMIT, SERVER_RE, USERNAME_RE,
+    MSG_SCAN, MSG_TEST_OK, MSG_TOKEN, MSG_UNEXPECTED, OUTCOMES, PASSING_VERDICTS, REASON_LIMIT, SERVER_RE,
+    USERNAME_RE,
 )
 
 
@@ -57,6 +58,28 @@ def _truthy(value, default=True):
 
 def _unresolved(value):
     return '$' in value or '%24' in value.upper()
+
+
+def toolchain_view(toolchain):
+    """(not_passing, compensated, controls) from a toolchain block. A server
+    passes when it is SAFE or COMPENSATED (every scanner finding is on a tool a
+    deny Control refuses for every role); a severity or UNSCANNED does not."""
+    rows = [r for r in ((toolchain or {}).get('servers') or []) if isinstance(r, dict)]
+    not_passing = [r.get('server') for r in rows if str(r.get('verdict') or '').upper() not in PASSING_VERDICTS]
+    compensated = [r.get('server') for r in rows if str(r.get('verdict') or '').upper() == 'COMPENSATED']
+    controls = []
+    for row in rows:
+        for entry in row.get('compensated') or []:
+            control = entry.get('control') if isinstance(entry, dict) else None
+            if control and control not in controls:
+                controls.append(control)
+    return [s for s in not_passing if s], [s for s in compensated if s], controls
+
+
+def _compensation_note(compensated, controls):
+    if not compensated:
+        return ''
+    return 'Toolchain: {} compensated by {}.'.format(', '.join(compensated), ', '.join(controls) or 'a deny Control')
 
 
 def _detail(data):
@@ -232,10 +255,11 @@ class PatchbotConnector(BaseConnector):
         if status != 200:
             if status == 409 and isinstance(data, dict):
                 action_result.add_data(dict(data, simulated=False))
-                unsafe = [s.get('server') for s in ((data.get('toolchain') or {}).get('servers') or [])
-                          if isinstance(s, dict) and s.get('verdict') != 'SAFE']
+                unsafe, compensated, controls = toolchain_view(data.get('toolchain'))
                 action_result.update_summary({'toolchain': (data.get('toolchain') or {}).get('verdict') or 'not clean',
-                                              'unsafe_servers': ', '.join(x for x in unsafe if x)})
+                                              'unsafe_servers': ', '.join(unsafe),
+                                              'toolchain_compensated': ', '.join(compensated),
+                                              'compensating_controls': ', '.join(controls)})
             return action_result.get_status()
 
         results = [r for r in (data.get('results') or []) if isinstance(r, dict)]
@@ -256,6 +280,8 @@ class PatchbotConnector(BaseConnector):
             'operator': operator_info.get('username') or operator,
             'operator_role': operator_info.get('role_label') or operator_info.get('role'),
             'toolchain': (data.get('toolchain') or {}).get('verdict'),
+            'toolchain_compensated': ', '.join(toolchain_view(data.get('toolchain'))[1]),
+            'compensating_controls': ', '.join(toolchain_view(data.get('toolchain'))[2]),
             'standard_change': next((c.get('change_id') for c in changes if c.get('model') == 'standard'), None),
             'normal_change': next((c.get('change_id') for c in changes if c.get('model') == 'normal'), None),
             'simulated': False,
@@ -263,7 +289,9 @@ class PatchbotConnector(BaseConnector):
         action_result.update_summary(summary)
         message = data.get('summary') or '{} patched, {} awaiting approval, {} denied'.format(
             counts['patched'], counts['awaiting_approval'], counts['denied'])
-        return action_result.set_status(phantom.APP_SUCCESS, ' '.join(str(message).split())[:1000])
+        note = _compensation_note(*toolchain_view(data.get('toolchain'))[1:])
+        message = ' '.join(str(message).split())[:900] + (' ' + note if note else '')
+        return action_result.set_status(phantom.APP_SUCCESS, message)
 
     def _handle_get_change_status(self, param):
         action_result = self.add_action_result(ActionResult(dict(param)))
@@ -300,13 +328,16 @@ class PatchbotConnector(BaseConnector):
         if status != 200:
             return action_result.get_status()
         servers = [s for s in (data.get('servers') or []) if isinstance(s, dict)]
-        unsafe = [s.get('server') for s in servers if s.get('verdict') != 'SAFE']
+        unsafe, compensated, controls = toolchain_view(data)
         action_result.add_data(dict(data))
         action_result.update_summary({'verdict': data.get('verdict'), 'servers': len(servers),
-                                      'unsafe': len(unsafe), 'unsafe_servers': ', '.join(x for x in unsafe if x),
+                                      'unsafe': len(unsafe), 'unsafe_servers': ', '.join(unsafe),
+                                      'compensated': len(compensated), 'compensated_servers': ', '.join(compensated),
+                                      'compensating_controls': ', '.join(controls),
                                       'scanned_at': data.get('scanned_at')})
-        return action_result.set_status(phantom.APP_SUCCESS, MSG_SCAN.format(
-            verdict=data.get('verdict') or '?', count=len(servers), unsafe=len(unsafe)))
+        message = MSG_SCAN.format(verdict=data.get('verdict') or '?', count=len(servers), unsafe=len(unsafe))
+        note = _compensation_note(compensated, controls)
+        return action_result.set_status(phantom.APP_SUCCESS, message + (' ' + note if note else ''))
 
 
 if __name__ == '__main__':

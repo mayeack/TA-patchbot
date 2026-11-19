@@ -9,6 +9,10 @@ Licensed under Apache License 2.0
 import re
 
 OUTCOMES = ('patched', 'awaiting_approval', 'denied', 'failed', 'already_fixed')
+# A toolchain server passes when SAFE (no findings) or COMPENSATED (every finding
+# is on a tool a deny Control refuses for every role, e.g. PatchOps run_command
+# under deny-restricted-tools). A severity (HIGH ...) or UNSCANNED does not.
+PASSING_VERDICTS = ('SAFE', 'COMPENSATED')
 
 CVE_RE = re.compile(r'^CVE-\d{4}-\d{4,7}$')
 USERNAME_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{0,63}$')
@@ -38,4 +42,4 @@ MSG_UNEXPECTED = 'PatchBot answered HTTP {status}: {detail}'
 MSG_TEST_OK = ('Connected to PatchBot {version} at {host}: estate {estate}, Agent Observability '
                'Controls {controls}, Duo {duo}')
 MSG_CHANGE = 'Change {change_id} ({model}) is {status}: {patched} patched, {waiting} awaiting approval, {open} open'
-MSG_SCAN = 'Toolchain {verdict}: {count} server(s) scanned, {unsafe} not safe'
+MSG_SCAN = 'Toolchain {verdict}: {count} server(s) scanned, {unsafe} not passing.'

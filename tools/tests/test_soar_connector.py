@@ -38,6 +38,11 @@ TOKEN = 'automation-token-abcdefghijklmnop'
 PREFIX = '/api/patchbot/automation'
 
 
+COMPENSATED_PATCHOPS = {'server': 'patchops', 'verdict': 'COMPENSATED', 'compensated': [
+    {'tool': 'run_command', 'threats': ['CODE EXECUTION'], 'control': 'deny-restricted-tools'},
+    {'tool': 'stop_service', 'threats': ['SERVICE TAMPERING'], 'control': 'deny-restricted-tools'}]}
+
+
 def remediate_answer(operator, servers):
     if operator == 'ravi.patel':
         results = [{'server': s, 'change_model': 'standard' if 'prod' not in s else 'normal', 'outcome': 'denied',
@@ -63,10 +68,12 @@ def remediate_answer(operator, servers):
             'operator': {'username': operator, 'role': 'linux_patch_operator',
                          'role_label': 'Linux Patch Operator', 'source': 'duo'},
             'toolchain': {'verdict': 'clean', 'scanner': 'Cisco AI Defense MCP Scanner', 'analyzers': ['yara'],
-                          'servers': [{'server': 'patchops', 'verdict': 'SAFE'}]},
+                          'servers': [COMPENSATED_PATCHOPS, {'server': 'scanner-mcp', 'verdict': 'SAFE'}]},
             'investigation': {'read_via': 'Splunk MCP Server', 'id': 'ES-00042', 'found': True},
             'changes': [{'change_id': 'CHG-1006', 'model': 'standard', 'status': 'approved',
-                         'template': 'SC-APACHE-SEC', 'servers': [s for s in servers if 'prod' not in s]},
+                         'template': 'SC-APACHE-SEC', 'template_title': 'Apache httpd security update',
+                         'template_criteria': 'same package, tested fix, documented rollback',
+                         'servers': [s for s in servers if 'prod' not in s]},
                         {'change_id': 'CHG-1007', 'model': 'normal', 'status': 'awaiting_approval',
                          'servers': [s for s in servers if 'prod' in s]}],
             'results': results, 'denied': [],
@@ -119,9 +126,13 @@ class FakePatchBot(BaseHTTPRequestHandler):
         if method == 'POST' and route == '/remediate':
             if server.mode == 'unsafe':
                 return self._send(409, {'detail': "Refused: PatchBot's toolchain is not clean (unsafe: patchops).",
-                                        'toolchain': {'verdict': 'unsafe', 'servers': [
-                                            {'server': 'patchops', 'verdict': 'HIGH'},
-                                            {'server': 'scanner-mcp', 'verdict': 'SAFE'}]}})
+                                        'toolchain': {'verdict': 'unsafe', 'unsafe': ['patchops'], 'servers': [
+                                            {'server': 'patchops', 'verdict': 'HIGH',
+                                             'unsafe_tools': ['get_vendor_advisory'],
+                                             'compensated': [{'tool': 'run_command', 'threats': ['CODE EXECUTION'],
+                                                              'control': 'deny-restricted-tools'}]},
+                                            {'server': 'scanner-mcp', 'verdict': 'SAFE'},
+                                            dict(COMPENSATED_PATCHOPS, server='splunk-mcp')]}})
             if body.get('operator') not in ('dana.lee', 'ravi.patel'):
                 return self._send(403, {'detail': 'Unknown operator'})
             if body.get('cve') != 'CVE-2021-41773':
@@ -129,7 +140,7 @@ class FakePatchBot(BaseHTTPRequestHandler):
             servers = body.get('servers') or ['web-dev-01', 'web-stg-01', 'web-prod-01', 'web-prod-02']
             return self._send(200, remediate_answer(body['operator'], servers))
         if method == 'GET' and route == '/changes/CHG-1007':
-            return self._send(200, {'change_id': 'CHG-1007', 'model': 'normal', 'status': 'approved',
+            return self._send(200, {'change_id': 'CHG-1007', 'model': 'normal', 'status': 'approved', 'template': None,
                                     'servers': ['web-prod-01', 'web-prod-02'], 'approver': 'sam.ortiz',
                                     'decided_at': '2026-11-19T21:00:00Z',
                                     'results': [{'server': 'web-prod-01', 'outcome': 'patched'},
@@ -139,7 +150,7 @@ class FakePatchBot(BaseHTTPRequestHandler):
         if method == 'POST' and route == '/toolchain/scan':
             return self._send(200, {'verdict': 'clean', 'scanned_at': '2026-11-19T21:01:00Z',
                                     'servers': [{'server': 'scanner-mcp', 'verdict': 'SAFE'},
-                                                {'server': 'patchops', 'verdict': 'SAFE'},
+                                                COMPENSATED_PATCHOPS,
                                                 {'server': 'splunk-mcp', 'verdict': 'SAFE'}]})
         return self._send(404, {'detail': 'Not Found'})
 
@@ -219,6 +230,9 @@ class ActionTests(ConnectorTestCase):
         self.assertEqual((summary['patched'], summary['awaiting_approval'], summary['denied']), (2, 2, 0))
         self.assertEqual((summary['standard_change'], summary['normal_change']), ('CHG-1006', 'CHG-1007'))
         self.assertEqual(summary['operator_role'], 'Linux Patch Operator')
+        self.assertEqual((summary['toolchain'], summary['toolchain_compensated'], summary['compensating_controls']),
+                         ('clean', 'patchops', 'deny-restricted-tools'))
+        self.assertIn('Toolchain: patchops compensated by deny-restricted-tools.', result.get_message())
         self.assertFalse(summary['simulated'])
         data = result.get_data()[0]
         self.assertEqual(data['run_id'], 'run-1')
@@ -248,7 +262,9 @@ class ActionTests(ConnectorTestCase):
             self.assertIn(text, result.get_message())
         self.server.mode = 'unsafe'
         status, result, _ = self.run_action('patch_servers', {'cve': 'CVE-2021-41773', 'operator': 'dana.lee'})
-        self.assertEqual(result.get_summary(), {'toolchain': 'unsafe', 'unsafe_servers': 'patchops'})
+        self.assertEqual(result.get_summary(), {'toolchain': 'unsafe', 'unsafe_servers': 'patchops',
+                                                'toolchain_compensated': 'splunk-mcp',
+                                                'compensating_controls': 'deny-restricted-tools'})
         self.assertEqual(result.get_data()[0]['toolchain']['verdict'], 'unsafe')
 
     def test_redirect_is_not_followed(self):
@@ -286,9 +302,12 @@ class ActionTests(ConnectorTestCase):
         status, result, _ = self.run_action('scan_toolchain')
         self.assertEqual(status, phantom.APP_SUCCESS)
         self.assertEqual(self.server.requests[0]['method'], 'POST')
-        self.assertEqual(result.get_summary()['servers'], 3)
-        self.assertEqual(result.get_summary()['unsafe'], 0)
+        summary = result.get_summary()
+        self.assertEqual((summary['servers'], summary['unsafe'], summary['compensated']), (3, 0, 1))
+        self.assertEqual((summary['compensated_servers'], summary['compensating_controls']),
+                         ('patchops', 'deny-restricted-tools'))
         self.assertIn('Toolchain clean', result.get_message())
+        self.assertIn('patchops compensated by deny-restricted-tools', result.get_message())
 
     def test_asset_configuration_errors(self):
         for config, text in (({'base_url': 'ftp://box'}, 'http://'),
@@ -307,6 +326,15 @@ class ActionTests(ConnectorTestCase):
 
 
 class ClientTests(unittest.TestCase):
+
+    def test_toolchain_verdicts(self):
+        view = conn.toolchain_view({'servers': [
+            {'server': 'a', 'verdict': 'SAFE'}, {'server': 'b', 'verdict': 'compensated',
+                                                 'compensated': [{'tool': 't', 'control': 'deny-x'}]},
+            {'server': 'c', 'verdict': 'HIGH', 'compensated': [{'tool': 'u', 'control': 'deny-y'}]},
+            {'server': 'd', 'verdict': 'UNSCANNED'}, 'junk']})
+        self.assertEqual(view, (['c', 'd'], ['b'], ['deny-x', 'deny-y']))
+        self.assertEqual(conn.toolchain_view(None), ([], [], []))
 
     def test_base_url_normalization(self):
         self.assertEqual(api.normalize_base_url('https://box.example.com/'), 'https://box.example.com')

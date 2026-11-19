@@ -66,7 +66,7 @@ connector format, so the app installs on the SOAR instance, not on the Splunk se
 <tbody>
 <tr>
 <td><code>patchbot/</code></td>
-<td>Source of the <strong>PatchBot</strong> connector, 1.0.0</td>
+<td>Source of the <strong>PatchBot</strong> connector, 1.0.1</td>
 </tr>
 <tr>
 <td><code>patchbot.tgz</code></td>
@@ -110,6 +110,12 @@ automation API (<code>docs/patchbot-automation-api.md</code> in the DemoBot repo
 </tr>
 </tbody>
 </table></div>
+<p>A toolchain server passes when its verdict is <code>SAFE</code> or <code>COMPENSATED</code>. <code>COMPENSATED</code> means every
+scanner finding is on a tool a deny Control refuses for every role, such as PatchOps <code>run_command</code>
+and <code>stop_service</code> under <code>deny-restricted-tools</code>. A severity (<code>HIGH</code> and so on) or <code>UNSCANNED</code> does
+not pass. patch servers and scan toolchain put the compensated servers and their controls in the
+summary (<code>toolchain_compensated</code> or <code>compensated_servers</code>, plus <code>compensating_controls</code>) and at the
+end of the message. Only an overall <code>unsafe</code> or <code>unscanned</code> toolchain refuses a job (HTTP 409).</p>
 <p>Asset fields:</p>
 <ul>
 <li><code>base_url</code>: the box, for example <code>https://pseudocoassistant.com</code>. The connector adds

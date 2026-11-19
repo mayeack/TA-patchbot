@@ -10,8 +10,8 @@
     "package_name": "phantom_patchbot",
     "main_module": "patchbot_connector.py",
     "license": "Copyright (c) 2026 Splunk Inc. Licensed under the Apache License 2.0.",
-    "app_version": "1.0.0",
-    "utctime_updated": "2026-11-19T12:00:00.000000Z",
+    "app_version": "1.0.1",
+    "utctime_updated": "2026-11-19T23:00:00.000000Z",
     "python_version": "3.9, 3.13",
     "min_phantom_version": "6.3.0",
     "fips_compliant": false,
@@ -60,7 +60,7 @@
             "action": "patch servers",
             "identifier": "patch_servers",
             "description": "Patch a CVE on its affected servers as the named operator: a pre-approved standard change patches and verifies the non-production servers at once, and a normal change for the production servers waits for PatchBot's Change Board (its approval runs those patches on its own). A deny by the Agent Observability Controls is an outcome, counted in the summary",
-            "verbose": "PatchBot first checks its own MCP servers have a clean Cisco AI Defense MCP Scanner verdict (a stale scan is rescanned; an unsafe toolchain refuses the job with HTTP 409), reads the ES investigation through the Splunk MCP Server when one is named, then opens the changes. The summary counts patched, awaiting approval, denied, failed and already fixed servers.",
+            "verbose": "PatchBot first checks its own MCP servers have a clean Cisco AI Defense MCP Scanner verdict (a stale scan is rescanned). A server passes when SAFE or COMPENSATED (every finding is on a tool a deny Control refuses for every role); an unsafe toolchain refuses the job with HTTP 409. It then reads the ES investigation through the Splunk MCP Server when one is named, then opens the changes. The summary counts patched, awaiting approval, denied, failed and already fixed servers.",
             "type": "correct",
             "read_only": false,
             "parameters": {
@@ -188,7 +188,7 @@
                     "data_path": "action_result.data.*.operator.source",
                     "data_type": "string",
                     "example_values": [
-                        "duo",
+                        "duo_directory",
                         "role_map"
                     ]
                 },
@@ -206,7 +206,32 @@
                 },
                 {
                     "data_path": "action_result.data.*.toolchain.servers.*.verdict",
+                    "data_type": "string",
+                    "example_values": [
+                        "SAFE",
+                        "COMPENSATED",
+                        "HIGH",
+                        "UNSCANNED"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.toolchain.servers.*.unsafe_tools",
                     "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.toolchain.servers.*.compensated.*.tool",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.toolchain.servers.*.compensated.*.threats",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.toolchain.servers.*.compensated.*.control",
+                    "data_type": "string",
+                    "example_values": [
+                        "deny-restricted-tools"
+                    ]
                 },
                 {
                     "data_path": "action_result.data.*.investigation.read_via",
@@ -248,6 +273,17 @@
                 },
                 {
                     "data_path": "action_result.data.*.changes.*.template",
+                    "data_type": "string",
+                    "example_values": [
+                        "SC-APACHE-SEC"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.changes.*.template_title",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.changes.*.template_criteria",
                     "data_type": "string"
                 },
                 {
@@ -369,6 +405,17 @@
                 {
                     "data_path": "action_result.summary.unsafe_servers",
                     "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.toolchain_compensated",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.compensating_controls",
+                    "data_type": "string",
+                    "example_values": [
+                        "deny-restricted-tools"
+                    ]
                 },
                 {
                     "data_path": "action_result.summary.standard_change",
@@ -541,6 +588,21 @@
                     ]
                 },
                 {
+                    "data_path": "action_result.data.*.template",
+                    "data_type": "string",
+                    "example_values": [
+                        "SC-APACHE-SEC"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.template_title",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.template_criteria",
+                    "data_type": "string"
+                },
+                {
                     "data_path": "action_result.data.*.requested_by",
                     "data_type": "string",
                     "contains": [
@@ -680,7 +742,27 @@
                     "column_order": 3,
                     "example_values": [
                         "SAFE",
+                        "COMPENSATED",
                         "HIGH"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.servers.*.unsafe_tools",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.servers.*.compensated.*.tool",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.servers.*.compensated.*.threats",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.servers.*.compensated.*.control",
+                    "data_type": "string",
+                    "example_values": [
+                        "deny-restricted-tools"
                     ]
                 },
                 {
@@ -698,6 +780,21 @@
                 {
                     "data_path": "action_result.summary.unsafe_servers",
                     "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.compensated",
+                    "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.summary.compensated_servers",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.compensating_controls",
+                    "data_type": "string",
+                    "example_values": [
+                        "deny-restricted-tools"
+                    ]
                 },
                 {
                     "data_path": "action_result.summary.scanned_at",

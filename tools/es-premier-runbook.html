@@ -245,7 +245,9 @@ afterwards. It never runs patch servers.</p>
    Exploited Vulnerability Response Plan.</li>
 <li><strong>Denied operator</strong>: in the agentic chat, ask <em>"Using PatchBot, patch servers for CVE-2021-41773
    as ravi.patel. Reason: <investigation id> active exploitation"</em>. The agent asks for approval
-   (step 8), runs it, and the summary shows 0 patched and 4 denied (<code>deny-patch-outside-role-os</code>).</li>
+   (step 8), runs it, and the summary shows 0 patched and 4 denied (<code>deny-patch-outside-role-os</code>).
+   The toolchain passes, with PatchOps <code>COMPENSATED</code> by <code>deny-restricted-tools</code> (its <code>run_command</code>
+   and <code>stop_service</code> findings).</li>
 <li><strong>Linux operator</strong>: the same as <code>dana.lee</code>. The summary shows 2 patched (web-dev-01,
    web-stg-01 under the standard change) and 2 awaiting approval (the normal change for
    web-prod-01 and web-prod-02).</li>

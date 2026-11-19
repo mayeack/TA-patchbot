@@ -604,6 +604,22 @@ class ExploitAndResolveTests(unittest.TestCase):
             for raw in ('uri_path', 'http_user_agent', 'url'):
                 self.assertNotIn('$%s$' % raw, self.rule[key])
 
+    def test_console_paths_match_the_traversal_signature(self):
+        """The attack console's requests (GET /icons/..., POST /cgi-bin/.../bin/sh) match both
+        the search terms (Splunk wildcards, case-insensitive) and the where-clause regex; the
+        plain requests around them do not."""
+        import fnmatch
+        terms = re.findall(r'uri_path="([^"]+)"', read_conf('macros.conf')['patchbot_cve_2021_41773_traversal']['definition'])
+        regex = re.search(r'match\(lower\(uri_path\), "([^"]+)"\)', self.rule['search']).group(1)
+        hits = ['/icons/.%2e/%2e%2e/%2e%2e/%2e%2e/etc/passwd', '/cgi-bin/.%2e/.%2e/.%2e/.%2e/bin/sh',
+                '/ICONS/.%2E/%2E%2E/etc/passwd']
+        misses = ['/', '/cgi-bin/', '/icons/apache_pb.gif', '/a/../b']
+        for path in hits + misses:
+            by_terms = any(fnmatch.fnmatchcase(path.lower(), term.lower()) for term in terms)
+            by_regex = bool(re.search(regex, path.lower()))
+            self.assertEqual((by_terms, by_regex), (path in hits, path in hits), path)
+        self.assertIn('status=200', self.rule['search'].split(' OR ')[0], 'a patched server answers 403/400')
+
     def test_resolve_search(self):
         st = self.resolve
         self.assertEqual(st['disabled'], '1')

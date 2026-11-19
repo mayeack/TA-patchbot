@@ -151,6 +151,8 @@ afterwards. It never runs patch servers.
 3. **Denied operator**: in the agentic chat, ask *"Using PatchBot, patch servers for CVE-2021-41773
    as ravi.patel. Reason: <investigation id> active exploitation"*. The agent asks for approval
    (step 8), runs it, and the summary shows 0 patched and 4 denied (`deny-patch-outside-role-os`).
+   The toolchain passes, with PatchOps `COMPENSATED` by `deny-restricted-tools` (its `run_command`
+   and `stop_service` findings).
 4. **Linux operator**: the same as `dana.lee`. The summary shows 2 patched (web-dev-01,
    web-stg-01 under the standard change) and 2 awaiting approval (the normal change for
    web-prod-01 and web-prod-02).

@@ -301,8 +301,11 @@ and PatchBot is the hands.
   changes and servers. It is idempotent and respects analyst reopens. Ships
   disabled, owned by admin; the command is readable by admin and sc_admin
   only.
-- ADDED: `soar_apps/patchbot`, the PatchBot SOAR connector 1.0.0 (test
-  connectivity, patch servers, get change status, scan toolchain), packaged
+- ADDED: `soar_apps/patchbot`, the PatchBot SOAR connector 1.0.1 (test
+  connectivity, patch servers, get change status, scan toolchain). A toolchain
+  server passes when it is `SAFE` or `COMPENSATED` (every scanner finding is on
+  a tool a deny Control refuses for every role); the summary names the
+  compensating controls. The app is packaged
   reproducibly as `soar_apps/patchbot.tgz` by `tools/soar/build.py`. It is
   standard library only, follows no redirects and refuses unresolved ES
   tokens. Its summary counts patched, awaiting approval and denied servers.

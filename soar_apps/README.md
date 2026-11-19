@@ -6,7 +6,7 @@ connector format, so the app installs on the SOAR instance, not on the Splunk se
 
 | File | What it is |
 |---|---|
-| `patchbot/` | Source of the **PatchBot** connector, 1.0.0 |
+| `patchbot/` | Source of the **PatchBot** connector, 1.0.1 |
 | `patchbot.tgz` | The same app, packaged and ready to upload. Rebuild it with `python3 tools/soar/build.py` (reproducible; `--check` fails when it is stale) |
 
 ## PatchBot
@@ -22,6 +22,13 @@ automation API (`docs/patchbot-automation-api.md` in the DemoBot repository).
 | patch servers | `POST /remediate` | Patches a CVE as the operator. Standard changes (non-production) run at once, and production goes to PatchBot's Change Board as a normal change, which its approval runs. The summary counts patched, awaiting approval, denied, failed and already-fixed servers. A deny is an outcome, not an error |
 | get change status | `GET /changes/{change_id}` | One change: its model, status, approver and per-server outcome |
 | scan toolchain | `POST /toolchain/scan` | Rescans PatchBot's own MCP servers with the Cisco AI Defense MCP Scanner |
+
+A toolchain server passes when its verdict is `SAFE` or `COMPENSATED`. `COMPENSATED` means every
+scanner finding is on a tool a deny Control refuses for every role, such as PatchOps `run_command`
+and `stop_service` under `deny-restricted-tools`. A severity (`HIGH` and so on) or `UNSCANNED` does
+not pass. patch servers and scan toolchain put the compensated servers and their controls in the
+summary (`toolchain_compensated` or `compensated_servers`, plus `compensating_controls`) and at the
+end of the message. Only an overall `unsafe` or `unscanned` toolchain refuses a job (HTTP 409).
 
 Asset fields:
 

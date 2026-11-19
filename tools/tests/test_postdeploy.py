@@ -140,7 +140,7 @@ class FakeStack(object):
         if path == '/rest/app' and method == 'GET':
             return 200, json.dumps({'data': [self.soar_app] if self.soar_app else []})
         if path == '/rest/app' and method == 'POST':
-            self.soar_app = {'id': 301, 'name': 'PatchBot', 'app_version': '1.0.0'}
+            self.soar_app = {'id': 301, 'name': 'PatchBot', 'app_version': steps.soar_app_version()}
             return 200, '{"success": true, "id": 301}'
         if path == '/rest/asset' and method == 'GET':
             return 200, json.dumps({'data': [self.soar_asset] if self.soar_asset else []})
