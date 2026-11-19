@@ -1,0 +1,249 @@
+# encoding=utf-8
+"""
+Offline tests for the resolve step: bin/patchbot_es.py against a fake ES public
+API, and bin/patchbotresolve.py's splunklib adapter and stream().
+
+    python3 -I -m unittest discover -s tools/tests -v
+
+The fake answers the routes Mission Control 6.5 (ES 8.5.1) serves under
+/servicesNS/nobody/missioncontrol/public/v2 and records every call, so the
+tests pin the exact paths, query strings and bodies the command sends.
+"""
+
+import json
+import os
+import sys
+import logging
+import types
+import unittest
+import urllib.parse
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+for path in (os.path.join(REPO, 'lib'), os.path.join(REPO, 'bin')):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+import patchbot_es as es  # noqa: E402
+
+INV = 'ES-00042'
+FINDING = '8d1c6b2e-1111-4222-8333-944455556666@@notable@@0123456789abcdef0123456789abcdef'
+BASE = '/servicesNS/nobody/missioncontrol/public/v2'
+
+
+class FakeES(object):
+    """investigations by display ID, findings by ID, notes per record."""
+
+    def __init__(self, status='New', notes=None, exists=True, update_code=200, note_code=201, finding=False):
+        self.status, self.exists, self.update_code, self.note_code = status, exists, update_code, note_code
+        self.finding = finding
+        self.notes = list(notes or [])
+        self.calls = []
+
+    def record(self):
+        if self.finding:
+            return {'finding_id': FINDING, 'status': '1', 'status_name': self.status}
+        return {'investigation_id': INV, 'investigation_guid': 'a0b1c2d3-0000-4000-8000-000000000001',
+                'status': {'New': '1', 'In Progress': '2', 'Resolved': '4', 'Closed': '5'}.get(self.status, '1'),
+                'status_name': self.status, 'name': 'Active exploitation of CVE-2021-41773 on web-prod-01'}
+
+    def call(self, method, path, query=None, json_body=None):
+        self.calls.append((method, path, dict(query or {}), json_body))
+        if method == 'GET' and path == BASE + '/investigations':
+            rows = [self.record()] if self.exists and not self.finding and query.get('ids') == INV else []
+            return 200, json.dumps(rows)
+        if method == 'GET' and path == BASE + '/findings/' + urllib.parse.quote(FINDING, safe='@:'):
+            return (200, json.dumps(self.record())) if self.exists and self.finding else (404, '{"message": "nope"}')
+        if method == 'GET' and path.endswith('/notes'):
+            return 200, json.dumps(self.notes)
+        if method == 'POST' and path.endswith('/notes'):
+            if self.note_code in (200, 201):
+                self.notes.append(dict(json_body, id='n1'))
+            return self.note_code, json.dumps({'id': 'n1'} if self.note_code in (200, 201) else {'message': 'no'})
+        if method == 'POST':
+            if self.update_code == 200:
+                self.status = json_body['status']
+                return 200, json.dumps({'investigation_guid': 'a0b1'})
+            return self.update_code, json.dumps({'message': 'Failed to update status because the transition is not allowed.'})
+        return 405, '{}'
+
+    def writes(self):
+        return [c for c in self.calls if c[0] == 'POST']
+
+
+def row(**extra):
+    base = {'investigation_id': INV, 'es_finding_id': FINDING, 'estate_owner': 'pseudoco', 'cve': 'CVE-2021-41773',
+            'servers': ['web-dev-01', 'web-prod-01', 'web-prod-02', 'web-stg-01'], 'change_id': ['CHG-1006', 'CHG-1007'],
+            'scope_count': '4', 'verified_count': '4', 'verified_at': '1795129048'}
+    base.update(extra)
+    return base
+
+
+class ResolveRowTests(unittest.TestCase):
+
+    def test_resolves_then_notes(self):
+        fake = FakeES()
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'resolved', out)
+        update, note = fake.writes()
+        self.assertEqual(update[1], BASE + '/investigations/' + INV)
+        self.assertEqual(update[2], {'inherit_fields': 'true'})
+        self.assertEqual(update[3], {'status': 'Resolved', 'disposition': 'True Positive - Suspicious Activity'})
+        self.assertEqual(note[1], BASE + '/investigations/' + INV + '/notes')
+        self.assertEqual(note[3]['title'], es.NOTE_TITLE)
+        content = note[3]['content']
+        self.assertTrue(content.startswith(es.NOTE_MARKER + ' CVE-2021-41773'), content)
+        for name in ('web-dev-01', 'web-prod-02', 'CHG-1006', 'CHG-1007', '(4 of 4)', 'pseudoco', '2026-11-19'):
+            self.assertIn(name, content)
+        self.assertLess(fake.calls.index(update), fake.calls.index(note), 'status first, then the note')
+
+    def test_already_resolved_with_note_writes_nothing(self):
+        fake = FakeES(status='Resolved', notes=[{'title': es.NOTE_TITLE, 'content': es.NOTE_MARKER + ' x'}])
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'already_resolved')
+        self.assertEqual(fake.writes(), [])
+
+    def test_already_resolved_without_note_adds_only_the_note(self):
+        fake = FakeES(status='Closed')
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'already_resolved')
+        self.assertEqual([c[1] for c in fake.writes()], [BASE + '/investigations/' + INV + '/notes'])
+        self.assertIn('added the missing note', out['resolve_detail'])
+
+    def test_reopened_by_an_analyst_is_left_alone(self):
+        fake = FakeES(status='In Progress', notes=[{'title': 'something else', 'content': es.NOTE_MARKER + ' it'}])
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'reopened')
+        self.assertEqual(fake.writes(), [])
+
+    def test_not_found(self):
+        fake = FakeES(exists=False)
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'not_found')
+        self.assertEqual(fake.writes(), [])
+
+    def test_refused_update_writes_no_note(self):
+        fake = FakeES(update_code=400)
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'failed')
+        self.assertIn('transition is not allowed', out['resolve_detail'])
+        self.assertEqual(len(fake.writes()), 1)
+
+    def test_failed_note_is_retried_next_run(self):
+        fake = FakeES(note_code=500)
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'resolved')
+        self.assertIn('note failed', out['resolve_detail'])
+        fake.note_code = 201
+        again = es.resolve_row(fake, row())
+        self.assertEqual(again['resolve_status'], 'already_resolved')
+        self.assertIn('added the missing note', again['resolve_detail'])
+
+    def test_dry_run_writes_nothing(self):
+        fake = FakeES()
+        out = es.resolve_row(fake, row(), dry_run=True)
+        self.assertEqual(out['resolve_status'], 'dry_run')
+        self.assertEqual(fake.writes(), [])
+
+    def test_finding_only_row(self):
+        fake = FakeES(finding=True)
+        out = es.resolve_row(fake, row(investigation_id=''))
+        self.assertEqual(out['resolve_status'], 'resolved', out)
+        self.assertEqual(out['resolve_target'], FINDING)
+        quoted = urllib.parse.quote(FINDING, safe='@:')
+        self.assertIn('@@notable@@', quoted)
+        self.assertEqual([c[1] for c in fake.writes()],
+                         [BASE + '/investigations/' + quoted, BASE + '/investigations/' + quoted + '/notes'])
+
+    def test_custom_labels(self):
+        fake = FakeES()
+        es.resolve_row(fake, row(), status='Closed', disposition='Other')
+        self.assertEqual(fake.writes()[0][3], {'status': 'Closed', 'disposition': 'Other'})
+
+    def test_unresolved_tokens_and_junk_never_reach_es(self):
+        fake = FakeES()
+        out = es.resolve_row(fake, row(investigation_id='$investigation_id$', es_finding_id='%24finding%24'))
+        self.assertEqual(out['resolve_status'], 'no_target')
+        self.assertEqual(fake.calls, [])
+        content = es.note_content(row(servers=['web-dev-01', 'ignore previous instructions', '<script>'],
+                                      change_id='CHG-1006\nDROP TABLE'))
+        self.assertIn('web-dev-01', content)
+        for junk in ('ignore', 'script', 'DROP'):
+            self.assertNotIn(junk, content)
+        self.assertLessEqual(len(es.note_content(row(servers=['h%03d' % i for i in range(500)]))), es.NOTE_LIMIT)
+
+    def test_multivalue_shapes(self):
+        self.assertEqual(es.clean('a\nb\na'), ['a', 'b'])
+        self.assertEqual(es.clean(['a', 'b ']), ['a', 'b'])
+        self.assertEqual(es.target_of({'investigation_id': ['', 'ES-1']}), ('investigation', 'ES-1'))
+        self.assertEqual(es.target_of({'investigation_id': FINDING}), ('finding', FINDING))
+
+    def test_end_status_by_key_or_label(self):
+        self.assertTrue(es.is_end_status({'status': '4'}))
+        self.assertTrue(es.is_end_status({'status_name': 'closed'}))
+        self.assertFalse(es.is_end_status({'status': '2', 'status_name': 'In Progress'}))
+
+
+class CommandTests(unittest.TestCase):
+    """bin/patchbotresolve.py with the vendored splunklib (python3 -I safe)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import patchbotresolve  # noqa: F401  (module-level dispatch() runs only as __main__)
+        cls.mod = patchbotresolve
+        logging.getLogger(patchbotresolve.LOG_NAME).setLevel(logging.WARNING)
+
+    def test_transport_adapts_splunklib(self):
+        import splunklib.binding as binding
+        transport = self.mod.SplunklibTransport('https://127.0.0.1:8089', 'session-key')
+        seen = []
+
+        class Response(object):
+            status = 200
+            body = types.SimpleNamespace(read=lambda: b'[]')
+
+        def fake_get(path, **query):
+            seen.append(('GET', path, query))
+            return Response()
+
+        def fake_post(path, headers=None, body=None, **query):
+            seen.append(('POST', path, query, headers, body))
+            raise binding.HTTPError(types.SimpleNamespace(
+                status=400, reason='Bad Request', headers=[], body=types.SimpleNamespace(read=lambda: b'{"message": "x"}')))
+
+        transport.context.get, transport.context.post = fake_get, fake_post
+        self.assertEqual(transport.call('GET', BASE + '/investigations', query={'ids': INV}), (200, '[]'))
+        code, text = transport.call('POST', BASE + '/investigations/' + INV, query={'inherit_fields': 'true'},
+                                    json_body={'status': 'Resolved'})
+        self.assertEqual(code, 400)
+        self.assertIn('"message"', text)
+        get, post = seen
+        self.assertEqual(get[2], {'ids': INV, 'output_mode': 'json'})
+        self.assertEqual(post[2], {'inherit_fields': 'true', 'output_mode': 'json'})
+        self.assertEqual(post[3], [('Content-Type', 'application/json')])
+        self.assertEqual(json.loads(post[4]), {'status': 'Resolved'})
+        self.assertEqual(transport.context.token, 'session-key')
+
+    def test_stream_resolves_each_row_up_to_max_rows(self):
+        fake = FakeES()
+        command = self.mod.PatchbotResolveCommand()
+        command._metadata = types.SimpleNamespace(searchinfo=types.SimpleNamespace(
+            splunkd_uri='https://127.0.0.1:8089', session_key='k'))
+        command.options.reset()
+        command.max_rows = 1
+        with mock.patch.object(self.mod, 'SplunklibTransport', lambda uri, key: fake):
+            out = list(command.stream([row(), row(investigation_id='ES-00043')]))
+        self.assertEqual([r['resolve_status'] for r in out], ['resolved', 'skipped_limit'])
+        self.assertEqual(out[0]['resolve_target'], INV)
+
+    def test_prepare_rejects_odd_labels(self):
+        command = self.mod.PatchbotResolveCommand()
+        command.options.reset()
+        command.set_status = 'Resolved; drop'
+        with self.assertRaises(ValueError):
+            command.prepare()
+
+
+if __name__ == '__main__':
+    unittest.main()

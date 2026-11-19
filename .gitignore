@@ -4,3 +4,6 @@ metadata/local.meta
 __pycache__/
 *.pyc
 .DS_Store
+# The SOAR connector package is committed so it can be downloaded and dropped
+# into SOAR (Apps > Install App); tools/soar/build.py rebuilds it reproducibly.
+!soar_apps/patchbot.tgz

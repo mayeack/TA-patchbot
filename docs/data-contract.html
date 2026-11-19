@@ -101,6 +101,45 @@ th { background: var(--thead); font-weight: 620; }
 </tr>
 </tbody>
 </table></div>
+<h3 id="automation-runs-20">Automation runs (2.0)</h3>
+<p>A run started from Splunk SOAR (the PatchBot connector's <em>patch servers</em>, PatchBot's
+<code>/api/patchbot/automation/remediate</code>) or by the Change Board approval of such a run's change
+carries these on <strong>every</strong> session, tool, change and patch event it writes. TA-patchbot's resolve
+search links the run to the ES investigation through them.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>investigation_id</code></td>
+<td>the ES investigation the SOAR action named (<code>ES-00042</code> or its GUID); empty when none</td>
+</tr>
+<tr>
+<td><code>es_finding_id</code></td>
+<td>the ES finding the SOAR action named (<code>&lt;uuid&gt;@@notable@@&lt;hash&gt;</code>); empty when none</td>
+</tr>
+<tr>
+<td><code>requested_by</code></td>
+<td>who approved the action in ES</td>
+</tr>
+<tr>
+<td><code>requested_via</code></td>
+<td><code>splunk_soar</code> (the patch run) or <code>change_board_approval</code> (the approved change running itself)</td>
+</tr>
+<tr>
+<td><code>operator</code>, <code>initiator</code>, <code>initiator_role</code></td>
+<td>the PatchBot user the run acts for, and the role PatchBot took from Duo</td>
+</tr>
+<tr>
+<td><code>cve</code>, <code>change_id</code>, <code>change_model</code></td>
+<td>on tool, change and patch events: <code>change_model</code> is <code>standard</code> (pre-approved, template <code>SC-APACHE-SEC</code>) or <code>normal</code> (Change Board)</td>
+</tr>
+</tbody>
+</table></div>
 <h2 id="sourcetypes">Sourcetypes</h2>
 <h3 id="pseudocopatchbotvuln-scanner-reports-cim-vulnerabilities"><code>pseudoco:patchbot:vuln</code> — scanner reports (CIM Vulnerabilities)</h3>
 <p>One event per host and CVE per scan, sent by the Scanner MCP tool <code>report_vulnerability</code>.</p>
@@ -441,6 +480,81 @@ th { background: var(--thead); font-weight: 620; }
 <td><code>args_redacted</code></td>
 <td>JSON string of the arguments with secrets removed</td>
 </tr>
+<tr>
+<td><code>check_cve_gone</code>, <code>check_no_new_exposure</code>, <code>check_service_healthy</code></td>
+<td><strong>on <code>verify_patch</code> calls (2.0)</strong>: the verdicts the call returned, <code>confident</code>, <code>not_confident</code> or <code>unsure</code>, as on patch events. TA-patchbot's resolve search counts a host verified when a <code>verify_patch</code> call (decision <code>allow</code> or <code>observe</code>) with <code>check_cve_gone = confident</code> is newer than the host's last open scanner report</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="pseudocopatchbotweb-web-requests-cim-web-20"><code>pseudoco:patchbot:web</code> — web requests (CIM Web, 2.0)</h3>
+<p>One event per request to one of the estate's web servers, as that server's access log would
+record it. The lab's attack console (<code>/attack-ui</code>, <code>POST /api/patchbot/attack/exploit</code>) replays a
+CVE-2021-41773 exploitation from one external address; the TA's exploitation rule keys on it.</p>
+<p><code>event_type</code>: <code>http_request</code></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Example</th>
+<th>CIM</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>src</code>, <code>src_ip</code></td>
+<td>the attacker's address, a TEST-NET-3 documentation address (RFC 5737), never a real host</td>
+<td>src</td>
+</tr>
+<tr>
+<td><code>dest</code>, <code>site</code></td>
+<td><code>web-prod-01</code></td>
+<td>dest, site</td>
+</tr>
+<tr>
+<td><code>http_method</code></td>
+<td><code>GET</code>, <code>POST</code></td>
+<td>http_method</td>
+</tr>
+<tr>
+<td><code>uri_path</code></td>
+<td><code>/icons/.%2e/%2e%2e/%2e%2e/%2e%2e/etc/passwd</code>, percent-encoding kept as logged</td>
+<td>uri_path</td>
+</tr>
+<tr>
+<td><code>url</code></td>
+<td><code>http://web-prod-01/icons/.%2e/...</code></td>
+<td>url</td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td><code>200</code>, <code>403</code></td>
+<td>status</td>
+</tr>
+<tr>
+<td><code>bytes_out</code></td>
+<td><code>1892</code></td>
+<td>bytes_out</td>
+</tr>
+<tr>
+<td><code>http_user_agent</code></td>
+<td><code>curl/7.68.0</code></td>
+<td>http_user_agent</td>
+</tr>
+<tr>
+<td><code>action</code></td>
+<td><code>allowed</code> (status &lt; 400), <code>blocked</code></td>
+<td>action</td>
+</tr>
+<tr>
+<td><code>vendor_product</code>, <code>server_version</code></td>
+<td><code>Apache HTTP Server</code>, <code>2.4.49</code></td>
+<td>vendor_product</td>
+</tr>
+<tr>
+<td><code>request_time</code></td>
+<td>ISO 8601</td>
+<td></td>
+</tr>
 </tbody>
 </table></div>
 <h3 id="pseudocopatchbotsession-who-started-patchbot"><code>pseudoco:patchbot:session</code> — who started PatchBot</h3>
@@ -507,6 +621,9 @@ th { background: var(--thead); font-weight: 620; }
 </tr>
 </tbody>
 </table></div>
+<p>TA-patchbot's resolve search (2.0) treats <code>estate_reset</code> as reopening every host of the estate,
+and <code>package_rolled_back</code> as reopening that host for that CVE: a verification made before either
+no longer counts.</p>
 <h3 id="pseudocopatchbotmcp_scan-cisco-mcp-scanner-verdicts-and-mcp-connections-cim-vulnerabilities"><code>pseudoco:patchbot:mcp_scan</code> — Cisco MCP Scanner verdicts and MCP connections (CIM Vulnerabilities)</h3>
 <p><code>event_type</code>: <code>mcp_server_scanned</code>, <code>mcp_tool_finding</code>, <code>mcp_server_scan_failed</code>, <code>mcp_server_catalogue_changed</code>, <code>mcp_server_connect_refused</code>, <code>mcp_server_connected</code>, <code>mcp_server_disconnected</code></p>
 <p>PatchBot hands each MCP server's tool catalogue (its <code>tools/list</code>) to Cisco's open-source MCP Scanner (<code>cisco-ai-mcp-scanner</code>) in offline <code>static</code> mode. An <code>mcp_tool_finding</code> is tagged <code>report</code> + <code>vulnerability</code>: the MCP server is the asset.</p>

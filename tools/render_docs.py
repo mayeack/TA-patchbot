@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 render_docs.py - regenerate the self-contained HTML renderings of the TA's
-Markdown docs (README.md -> README.html, docs/data-contract.md ->
-docs/data-contract.html). Never edit the .html by hand: change the .md and run
+Markdown docs (README.md, docs/data-contract.md, soar_apps/README.md and
+tools/es-premier-runbook.md, each next to its .md). Never edit the .html by hand: change the .md and run
 
     python3 tools/render_docs.py           # write both
     python3 tools/render_docs.py --check   # exit 1 if either is stale
@@ -17,8 +17,12 @@ import re
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DOCS = [('README.md', 'README.html'), (os.path.join('docs', 'data-contract.md'),
-                                         os.path.join('docs', 'data-contract.html'))]
+DOCS = [(md, md[:-3] + '.html') for md in (
+    'README.md',
+    os.path.join('docs', 'data-contract.md'),
+    os.path.join('soar_apps', 'README.md'),
+    os.path.join('tools', 'es-premier-runbook.md'),
+)]
 
 HEAD = '''<!doctype html>
 <html lang="en">

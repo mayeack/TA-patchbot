@@ -27,6 +27,8 @@ DEFAULT = os.path.join(REPO, 'default')
 VIEWS = os.path.join(DEFAULT, 'data', 'ui', 'views')
 NAV = os.path.join(DEFAULT, 'data', 'ui', 'nav', 'default.xml')
 PLAN = os.path.join(DEFAULT, 'data', 'response_plans', 'patchbot_vulnerability_remediation.json')
+EXPLOIT_PLAN = os.path.join(DEFAULT, 'data', 'response_plans', 'patchbot_exploited_vulnerability.json')
+PLANS = (PLAN, EXPLOIT_PLAN)
 
 HOME = 'TA-patchbot_home'
 # Menu order; the home has one numbered card per entry.
@@ -35,11 +37,16 @@ DASHBOARDS = [('patchbot_exposure_pipeline', 'Exposure and Patch Pipeline'),
               ('patchbot_tool_policy', 'Tool-Call Policy'),
               ('patchbot_tool_calls', 'Agent Tool Calls'),
               ('patchbot_change_chain', 'Change Chain')]
-SOURCETYPES = ['vuln', 'finding', 'change', 'patch', 'tool', 'session', 'estate', 'mcp_scan']
-RULES = ['PatchBot - Vulnerability Remediation Required - Rule',
-         'PatchBot - Restricted Tool Attempt - Rule',
-         'PatchBot - Production Patch Without Approval - Rule',
-         'PatchBot - Unsafe MCP Server Connected - Rule']
+SOURCETYPES = ['vuln', 'finding', 'change', 'patch', 'tool', 'session', 'estate', 'mcp_scan', 'web']
+# The four 1.x rules ship enabled; the 2.0 exploitation rule ships disabled
+# (tools/postdeploy.py enables it once its investigation type exists).
+ENABLED_RULES = ['PatchBot - Vulnerability Remediation Required - Rule',
+                 'PatchBot - Restricted Tool Attempt - Rule',
+                 'PatchBot - Production Patch Without Approval - Rule',
+                 'PatchBot - Unsafe MCP Server Connected - Rule']
+EXPLOIT_RULE = 'PatchBot - Active Exploitation of Known Vulnerability - Rule'
+RULES = ENABLED_RULES + [EXPLOIT_RULE]
+RESOLVE_SEARCH = 'PatchBot - ES - Resolve Verified Investigations'
 # Index-time keys a search-time TA must not set (TRUNCATE is the one documented
 # exception, see default/props.conf).
 INDEX_TIME_KEYS = ('INDEXED_EXTRACTIONS', 'TIME_FORMAT', 'TIME_PREFIX', 'LINE_BREAKER', 'SHOULD_LINEMERGE',
@@ -128,11 +135,12 @@ def all_spl():
     for view in views():
         for key, ds in studio(view)[1]['dataSources'].items():
             out.append(('%s %s' % (view, key), ds['options']['query']))
-    plan = read_json(PLAN)
-    for phase in plan['phases']:
-        for task in phase['tasks']:
-            for s in (task.get('suggestions') or {}).get('searches', []):
-                out.append(('plan task %r' % task['name'], s['spl']))
+    for path in PLANS:
+        plan = read_json(path)
+        for phase in plan['phases']:
+            for task in phase['tasks']:
+                for s in (task.get('suggestions') or {}).get('searches', []):
+                    out.append(('plan task %r' % task['name'], s['spl']))
     for name, st in read_conf('macros.conf').items():
         out.append(('macro %s' % name, st['definition']))
     return out
@@ -181,6 +189,18 @@ class ConfTests(unittest.TestCase):
                 if key.startswith('FIELDALIAS'):
                     self.assertNotIn('{}', value, 'array through a FIELDALIAS: %s' % key)
 
+    def test_web_is_cim_web(self):
+        st = read_conf('props.conf')['pseudoco:patchbot:web']
+        for field in ('src', 'http_method', 'status', 'uri_path', 'url', 'uri_query', 'action', 'vendor_product'):
+            self.assertIn('EVAL-' + field, st)
+        self.assertIn('src_ip', st['EVAL-src'])
+        self.assertIn('upper(http_method)', st['EVAL-http_method'])
+        self.assertIn('tonumber(status)', st['EVAL-status'])
+        # Each EVAL that fills a CIM field keeps the value PatchBot sent.
+        for field in ('src', 'uri_path', 'url', 'uri_query', 'action', 'vendor_product'):
+            self.assertTrue(st['EVAL-' + field].startswith('coalesce(%s,' % field), field)
+        self.assertFalse(any(k.startswith('FIELDALIAS') for k in st), 'web fields arrive under their CIM names')
+
     def test_cim_mappings(self):
         props = read_conf('props.conf')
         change = props['pseudoco:patchbot:change']['FIELDALIAS-patchbot_change_cim']
@@ -198,7 +218,8 @@ class ConfTests(unittest.TestCase):
     def test_macros(self):
         macros = read_conf('macros.conf')
         self.assertEqual(macros['patchbot_index']['definition'], 'index=patchbot')
-        expected = ['patchbot_index', 'patchbot_events'] + ['patchbot_' + s for s in SOURCETYPES]
+        expected = ['patchbot_index', 'patchbot_events', 'patchbot_cve_2021_41773_traversal'] + \
+            ['patchbot_' + s for s in SOURCETYPES]
         self.assertEqual(sorted(macros), sorted(expected))
         text = read_text(os.path.join(DEFAULT, 'macros.conf'))
         for name, st in macros.items():
@@ -207,6 +228,10 @@ class ConfTests(unittest.TestCase):
             self.assertRegex(text, r'# %s\n# =+\n# \S' % re.escape(name), '%s has no doc comment' % name)
         for s in SOURCETYPES:
             self.assertIn('sourcetype="pseudoco:patchbot:%s"' % s, macros['patchbot_' + s]['definition'])
+        traversal = macros['patchbot_cve_2021_41773_traversal']['definition']
+        for pattern in ('.%2e/', '%2e./', '%2e%2e'):
+            self.assertIn('uri_path="*%s*"' % pattern, traversal)
+        self.assertTrue(traversal.startswith('(') and traversal.endswith(')'), 'OR terms must be parenthesized')
 
     def test_eventtypes_and_tags(self):
         eventtypes, tags = read_conf('eventtypes.conf'), read_conf('tags.conf')
@@ -214,7 +239,8 @@ class ConfTests(unittest.TestCase):
                     'patchbot_change': {'ticketing', 'change'}, 'patchbot_session_start': {'authentication'},
                     'patchbot_tool_call': set(), 'patchbot_tool_denied': set(),
                     'patchbot_finding_lifecycle': set(), 'patchbot_estate_change': set(),
-                    'patchbot_mcp_finding': {'report', 'vulnerability'}, 'patchbot_mcp_scan': set()}
+                    'patchbot_mcp_finding': {'report', 'vulnerability'}, 'patchbot_mcp_scan': set(),
+                    'patchbot_web': {'web'}}
         self.assertEqual(sorted(eventtypes), sorted(expected))
         self.assertIn('decision="deny"', eventtypes['patchbot_tool_denied']['search'])
         for name, cim in expected.items():
@@ -261,20 +287,20 @@ class SavedSearchTests(unittest.TestCase):
         self.ss = read_conf('savedsearches.conf')
         self.text = read_text(os.path.join(DEFAULT, 'savedsearches.conf'))
 
-    def test_the_four_rules(self):
-        self.assertEqual(sorted(self.ss), sorted(RULES))
+    def test_the_rules(self):
+        self.assertEqual(sorted(self.ss), sorted(RULES + [RESOLVE_SEARCH]))
         for name in RULES:
             st = self.ss[name]
-            self.assertEqual(st['disabled'], '0', name)
+            self.assertEqual(st['disabled'], '0' if name in ENABLED_RULES else '1', name)
             self.assertEqual(st['cron_schedule'], '*/1 * * * *', name)
-            self.assertEqual(st['dispatch.earliest_time'], '-24h', name)
+            self.assertEqual(st['dispatch.earliest_time'], '-24h' if name in ENABLED_RULES else '-7d', name)
             self.assertEqual(st['alert.suppress'], '1', name)
             self.assertEqual(st['action.correlationsearch.enabled'], '1', name)
             self.assertEqual(st['action.risk'], '1', name)
             for key in ('action.correlationsearch.metadata', 'action.correlationsearch.annotations',
                         'action.risk.param._risk'):
                 json.loads(st[key])
-        a, b, c, d = (self.ss[n] for n in RULES)
+        a, b, c, d = (self.ss[n] for n in ENABLED_RULES)
         self.assertIn('forced="true"', d['search'])
         self.assertEqual(d['alert.suppress.fields'], 'initiator')
         self.assertEqual(json.loads(d['action.risk.param._risk']),
@@ -334,7 +360,7 @@ class SavedSearchTests(unittest.TestCase):
                 before = block.split('disabled = 0')[0].rstrip().split('\n')
                 self.assertTrue(before[-1].startswith('#'), 'no rationale comment above disabled = 0')
         for line in self.text.split('\n'):
-            if line.startswith('['):
+            if line.startswith('[') and line != '[%s]' % RESOLVE_SEARCH:
                 self.assertRegex(line, r'^\[PatchBot - .+ - Rule\]$')
 
     def test_no_raw_content_in_findings(self):
@@ -483,11 +509,13 @@ class NavAndPackagingTests(unittest.TestCase):
     def test_package_excludes_dev_files(self):
         text = read_text(os.path.join(REPO, 'package.sh'))
         for pattern in ("--exclude='tools'", "--exclude='local'", "--exclude='.git'", "--exclude='*.pyc'",
+                        "--exclude='soar_apps'",
                         "--exclude='metadata/local.meta'", "--exclude='._*'", '--no-xattrs', 'COPYFILE_DISABLE=1'):
             self.assertIn(pattern, text)
 
     def test_every_markdown_doc_has_its_html(self):
-        for md in ('README.md', os.path.join('docs', 'data-contract.md')):
+        for md in ('README.md', os.path.join('docs', 'data-contract.md'), os.path.join('soar_apps', 'README.md'),
+                   os.path.join('tools', 'es-premier-runbook.md')):
             html = os.path.join(REPO, md[:-3] + '.html')
             self.assertTrue(os.path.isfile(html), html)
             page = read_text(html)
@@ -527,6 +555,122 @@ class ResponsePlanTests(unittest.TestCase):
                     self.assertEqual(set(s), {'name', 'description', 'spl'})
                     self.assertTrue(MACRO_RE.search(s['spl']) or 'inputlookup patchbot_' in s['spl'], s['name'])
                 self.assertEqual((task['suggestions']['actions'], task['suggestions']['playbooks']), ([], []))
+
+
+class ExploitAndResolveTests(unittest.TestCase):
+    """The 2.0 Splunk-first content: the exploitation rule, the resolve search,
+    its command and the Exploited Vulnerability Response Plan."""
+
+    def setUp(self):
+        self.ss = read_conf('savedsearches.conf')
+        self.rule = self.ss[EXPLOIT_RULE]
+        self.resolve = self.ss[RESOLVE_SEARCH]
+
+    def test_exploit_rule_finding(self):
+        st = self.rule
+        self.assertEqual(st['action.notable.param.rule_title'], 'Active exploitation of $cve$ on $dest$')
+        self.assertEqual(st['action.notable.param.investigation_type'], 'exploited_vulnerability')
+        self.assertEqual(st['action.notable.param.severity'], 'critical')
+        self.assertEqual(st['alert.suppress.fields'], 'estate_owner,dest,src,cve')
+        self.assertEqual(st['alert.suppress.period'], '600s')
+        self.assertEqual(json.loads(st['action.risk.param._risk']), [
+            {'risk_object_field': 'dest', 'risk_object_type': 'system', 'risk_score': 80},
+            {'risk_object_field': 'src', 'risk_object_type': 'system', 'risk_score': 60},
+            {'threat_object_field': 'src', 'threat_object_type': 'ip_address'}])
+        self.assertEqual(json.loads(st['action.notable.param._entities']),
+                         [{'risk_object_field': 'dest', 'risk_object_type': 'system', 'risk_score': 80}])
+        ann = json.loads(st['action.correlationsearch.annotations'])
+        self.assertEqual((ann['cve'], ann['mitre_attack']), (['CVE-2021-41773'], ['T1190']))
+        steps = json.loads(st['action.notable.param.next_steps'])['data']
+        for name in ('patch servers', 'get change status', 'scan toolchain', 'operator', 'investigation_id',
+                     'finding_id', 'requested_by', 'block the source address'):
+            self.assertIn(name, steps)
+        self.assertEqual(st['action.notable.param.recommended_actions'], 'patch servers,get change status,scan toolchain')
+
+    def test_exploit_rule_search(self):
+        search = self.rule['search']
+        self.assertIn('`patchbot_web` `patchbot_cve_2021_41773_traversal` status=200 earliest=-15m', search)
+        self.assertIn('`patchbot_vuln` event_type="vulnerability_report" cve="CVE-2021-41773" earliest=-7d', search)
+        self.assertIn('by estate_owner, dest, cve, src', search)
+        self.assertIn('lastTime>=relative_time(now(), "-5m")', search)
+        self.assertNotIn(' join ', search)
+        self.assertNotIn('\\', search.replace('\\\n', ''), 'no regex escapes in the search')
+        # R-SEC-001: attacker-controlled request text never leaves the index.
+        produced = search.rsplit('| fields', 1)[1]
+        for raw in ('uri_path,', 'http_user_agent', 'uri_query'):
+            self.assertNotIn(raw, produced)
+        for key in ('action.notable.param.rule_title', 'action.notable.param.rule_description',
+                    'action.risk.param._risk_message'):
+            for raw in ('uri_path', 'http_user_agent', 'url'):
+                self.assertNotIn('$%s$' % raw, self.rule[key])
+
+    def test_resolve_search(self):
+        st = self.resolve
+        self.assertEqual(st['disabled'], '1')
+        self.assertEqual(st['dispatch.earliest_time'], '-7d')
+        self.assertTrue(st['search'].rstrip().endswith('| patchbotresolve'))
+        for needle in ('tool_name=="verify_patch"', 'lower(check_cve_gone)=="confident"', 'd_gone>d_open',
+                       'verified_count>=scope_count', 'verified_at>=relative_time(now(), "-24h")',
+                       'es_finding_id', 'investigation_id', 'event_type="estate_reset"',
+                       'event_type="package_rolled_back"', 'max(d_open, d_reset)'):
+            self.assertIn(needle, st['search'])
+        self.assertNotIn('action.notable', ' '.join(st))
+        self.assertEqual(st['alert.track'], '0')
+        meta = dict(parse_conf(os.path.join(REPO, 'metadata', 'default.meta')))
+        self.assertEqual(dict(meta['savedsearches/PatchBot%20-%20ES%20-%20Resolve%20Verified%20Investigations']),
+                         {'owner': 'admin'})
+
+    def test_command_registration(self):
+        commands = read_conf('commands.conf')
+        self.assertEqual(sorted(commands), ['patchbotresolve'])
+        st = commands['patchbotresolve']
+        self.assertEqual((st['filename'], st['chunked'], st['python.version']),
+                         ('patchbotresolve.py', 'true', 'python3'))
+        self.assertIn('3.13', st['python.required'])
+        self.assertTrue(os.path.isfile(os.path.join(REPO, 'bin', st['filename'])))
+        self.assertTrue(os.path.isfile(os.path.join(REPO, 'lib', 'splunklib', 'searchcommands', '__init__.py')))
+        bnf = read_conf('searchbnf.conf')['patchbotresolve-command']
+        self.assertTrue(bnf['syntax'].startswith('patchbotresolve'))
+        for key in ('example1', 'example2'):
+            self.assertNotIn('savedsearch', bnf[key], 'an example must not run the writing search')
+        meta = dict(parse_conf(os.path.join(REPO, 'metadata', 'default.meta')))
+        self.assertEqual(dict(meta['commands/patchbotresolve'])['access'],
+                         'read : [ admin, sc_admin ], write : [ admin, sc_admin ]')
+
+    def test_exploit_plan(self):
+        plan = read_json(EXPLOIT_PLAN)
+        other = read_json(PLAN)
+        self.assertEqual([p['name'] for p in plan['phases']], ['Contain', 'Remediate', 'Verify', 'Close'])
+        self.assertEqual([p['order'] for p in plan['phases']], [0, 1, 2, 3])
+        self.assertEqual(plan['origin'], {'id': 'TA-patchbot', 'name': 'TA-patchbot', 'version': 1})
+        self.assertNotEqual(plan['template_id'], other['template_id'])
+        self.assertRegex(plan['template_id'], r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+        manifest = read_json(os.path.join(REPO, 'soar_apps', 'patchbot', 'patchbot.json'))
+        offered = dict((a['action'], a) for a in manifest['actions'])
+        bindings = {}
+        for phase in plan['phases']:
+            self.assertTrue(2 <= len(phase['tasks']) <= 3, phase['name'])
+            self.assertEqual([t['order'] for t in phase['tasks']], list(range(len(phase['tasks']))))
+            for task in phase['tasks']:
+                self.assertLessEqual(len(task['name']), 250)
+                self.assertLessEqual(len(task['description']), 7000)
+                sugg = task['suggestions']
+                self.assertTrue(sugg['searches'], task['name'])
+                self.assertEqual((sugg['actions'], sugg['playbooks']), ([], []), 'actions are bound at seed time')
+                for s in sugg['searches']:
+                    self.assertEqual(set(s), {'name', 'description', 'spl'})
+                    self.assertTrue(MACRO_RE.search(s['spl']), s['name'])
+                for b in sugg.get('soar_binding', []):
+                    self.assertEqual((b['app_name'], b['asset_name']), ('PatchBot', 'patchbot'))
+                    self.assertIn(b['action'], offered)
+                    self.assertEqual(b['type'], offered[b['action']]['type'])
+                    for params in b['parameters']:
+                        self.assertFalse(set(params) - set(offered[b['action']]['parameters']), b['action'])
+                    bindings[phase['name']] = b['action']
+        self.assertEqual(bindings, {'Remediate': 'patch servers', 'Verify': 'get change status'})
+        block = plan['phases'][0]['tasks'][1]
+        self.assertTrue(block['is_note_required'])
+        self.assertIn('by hand', block['description'])
 
 
 if __name__ == '__main__':

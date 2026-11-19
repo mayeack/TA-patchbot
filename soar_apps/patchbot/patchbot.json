@@ -1,0 +1,742 @@
+{
+    "appid": "2f9b178e-edf8-414b-9e6c-a02f248a2b53",
+    "name": "PatchBot",
+    "description": "Hands an Enterprise Security exploited-vulnerability response to PatchBot, PseudoCo Assistant's patch agent, through its automation API: patch servers (standard changes run at once, production goes to PatchBot's Change Board), get change status and scan toolchain. PatchBot takes the operator's role from Cisco Duo and every call is judged by the Agent Observability Controls. Not a simulator: results carry simulated=false. Built for the Splunk-first Agentic Patch Ops labs (TA-patchbot 2.0).",
+    "type": "endpoint",
+    "product_vendor": "PseudoCo",
+    "product_name": "PatchBot",
+    "product_version_regex": ".*",
+    "publisher": "Splunk",
+    "package_name": "phantom_patchbot",
+    "main_module": "patchbot_connector.py",
+    "license": "Copyright (c) 2026 Splunk Inc. Licensed under the Apache License 2.0.",
+    "app_version": "1.0.0",
+    "utctime_updated": "2026-11-19T12:00:00.000000Z",
+    "python_version": "3.9, 3.13",
+    "min_phantom_version": "6.3.0",
+    "fips_compliant": false,
+    "logo": "logo_patchbot.svg",
+    "logo_dark": "logo_patchbot_dark.svg",
+    "app_wizard_version": "1.0.0",
+    "configuration": {
+        "base_url": {
+            "description": "PatchBot box URL, for example https://pseudocoassistant.com (the automation routes are under /api/patchbot/automation)",
+            "data_type": "string",
+            "required": true,
+            "order": 0
+        },
+        "access_key": {
+            "description": "PseudoCo room access key (HTTP Basic password)",
+            "data_type": "password",
+            "required": true,
+            "order": 1
+        },
+        "automation_token": {
+            "description": "PatchBot automation token (PATCHBOT_AUTOMATION_TOKEN; sent as X-PatchBot-Automation-Token)",
+            "data_type": "password",
+            "required": true,
+            "order": 2
+        },
+        "verify_ssl": {
+            "description": "Verify the box's TLS certificate",
+            "data_type": "boolean",
+            "required": false,
+            "default": true,
+            "order": 3
+        }
+    },
+    "actions": [
+        {
+            "action": "test connectivity",
+            "identifier": "test_connectivity",
+            "description": "Check the asset against PatchBot's automation API (GET /health with both credentials)",
+            "type": "test",
+            "read_only": true,
+            "parameters": {},
+            "output": [],
+            "versions": "EQ(*)"
+        },
+        {
+            "action": "patch servers",
+            "identifier": "patch_servers",
+            "description": "Patch a CVE on its affected servers as the named operator: a pre-approved standard change patches and verifies the non-production servers at once, and a normal change for the production servers waits for PatchBot's Change Board (its approval runs those patches on its own). A deny by the Agent Observability Controls is an outcome, counted in the summary",
+            "verbose": "PatchBot first checks its own MCP servers have a clean Cisco AI Defense MCP Scanner verdict (a stale scan is rescanned; an unsafe toolchain refuses the job with HTTP 409), reads the ES investigation through the Splunk MCP Server when one is named, then opens the changes. The summary counts patched, awaiting approval, denied, failed and already fixed servers.",
+            "type": "correct",
+            "read_only": false,
+            "parameters": {
+                "cve": {
+                    "description": "CVE to patch, for example CVE-2021-41773 (the finding's cve)",
+                    "data_type": "string",
+                    "required": true,
+                    "primary": true,
+                    "contains": [
+                        "cve"
+                    ],
+                    "order": 0
+                },
+                "operator": {
+                    "description": "PatchBot user the patch runs as; PatchBot takes the role from their Cisco Duo groups",
+                    "data_type": "string",
+                    "required": true,
+                    "primary": true,
+                    "contains": [
+                        "user name"
+                    ],
+                    "order": 1
+                },
+                "servers": {
+                    "description": "Comma-separated servers to patch; empty patches every server where the CVE is open",
+                    "data_type": "string",
+                    "required": false,
+                    "primary": true,
+                    "contains": [
+                        "host name"
+                    ],
+                    "order": 2
+                },
+                "investigation_id": {
+                    "description": "ES investigation ID (ES-00042) the run is for; PatchBot's events carry it so TA-patchbot can resolve the investigation",
+                    "data_type": "string",
+                    "required": false,
+                    "contains": [
+                        "splunk es investigation id"
+                    ],
+                    "order": 3
+                },
+                "finding_id": {
+                    "description": "ES finding ID the run is for",
+                    "data_type": "string",
+                    "required": false,
+                    "contains": [
+                        "splunk es finding id"
+                    ],
+                    "order": 4
+                },
+                "requested_by": {
+                    "description": "Who approved this action in ES (recorded on the changes)",
+                    "data_type": "string",
+                    "required": false,
+                    "contains": [
+                        "user name"
+                    ],
+                    "order": 5
+                },
+                "reason": {
+                    "description": "Free-text reason recorded on the run (up to 200 characters)",
+                    "data_type": "string",
+                    "required": false,
+                    "order": 6
+                }
+            },
+            "output": [
+                {
+                    "data_path": "action_result.data.*.run_id",
+                    "data_type": "string",
+                    "column_name": "Run",
+                    "column_order": 0
+                },
+                {
+                    "data_path": "action_result.data.*.cve",
+                    "data_type": "string",
+                    "contains": [
+                        "cve"
+                    ],
+                    "column_name": "CVE",
+                    "column_order": 1
+                },
+                {
+                    "data_path": "action_result.data.*.operator.username",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ],
+                    "column_name": "Operator",
+                    "column_order": 2
+                },
+                {
+                    "data_path": "action_result.data.*.operator.role_label",
+                    "data_type": "string",
+                    "column_name": "Role",
+                    "column_order": 3
+                },
+                {
+                    "data_path": "action_result.data.*.toolchain.verdict",
+                    "data_type": "string",
+                    "column_name": "Toolchain",
+                    "column_order": 4,
+                    "example_values": [
+                        "clean",
+                        "unsafe",
+                        "unscanned"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.summary",
+                    "data_type": "string",
+                    "column_name": "Summary",
+                    "column_order": 5
+                },
+                {
+                    "data_path": "action_result.data.*.estate_owner",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.operator.role",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.operator.source",
+                    "data_type": "string",
+                    "example_values": [
+                        "duo",
+                        "role_map"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.toolchain.scanner",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.toolchain.scanned_at",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.toolchain.servers.*.server",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.toolchain.servers.*.verdict",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.investigation.read_via",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.investigation.id",
+                    "data_type": "string",
+                    "contains": [
+                        "splunk es investigation id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.investigation.found",
+                    "data_type": "boolean"
+                },
+                {
+                    "data_path": "action_result.data.*.changes.*.change_id",
+                    "data_type": "string",
+                    "contains": [
+                        "patchbot change id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.changes.*.model",
+                    "data_type": "string",
+                    "example_values": [
+                        "standard",
+                        "normal"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.changes.*.status",
+                    "data_type": "string",
+                    "example_values": [
+                        "approved",
+                        "awaiting_approval"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.changes.*.template",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.changes.*.servers",
+                    "data_type": "string",
+                    "contains": [
+                        "host name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.server",
+                    "data_type": "string",
+                    "contains": [
+                        "host name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.change_id",
+                    "data_type": "string",
+                    "contains": [
+                        "patchbot change id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.change_model",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.outcome",
+                    "data_type": "string",
+                    "example_values": [
+                        "patched",
+                        "awaiting_approval",
+                        "denied",
+                        "failed",
+                        "already_fixed"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.verified",
+                    "data_type": "boolean"
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.version_after",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.denied.*.server",
+                    "data_type": "string",
+                    "contains": [
+                        "host name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.denied.*.tool",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.denied.*.control",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.denied.*.message",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.simulated",
+                    "data_type": "boolean",
+                    "example_values": [
+                        false
+                    ]
+                },
+                {
+                    "data_path": "action_result.summary.patched",
+                    "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.summary.awaiting_approval",
+                    "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.summary.denied",
+                    "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.summary.failed",
+                    "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.summary.already_fixed",
+                    "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.summary.run_id",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.cve",
+                    "data_type": "string",
+                    "contains": [
+                        "cve"
+                    ]
+                },
+                {
+                    "data_path": "action_result.summary.operator",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.summary.operator_role",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.toolchain",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.unsafe_servers",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.standard_change",
+                    "data_type": "string",
+                    "contains": [
+                        "patchbot change id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.summary.normal_change",
+                    "data_type": "string",
+                    "contains": [
+                        "patchbot change id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.summary.simulated",
+                    "data_type": "boolean"
+                },
+                {
+                    "data_path": "action_result.parameter.cve",
+                    "data_type": "string",
+                    "contains": [
+                        "cve"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.operator",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.servers",
+                    "data_type": "string",
+                    "contains": [
+                        "host name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.investigation_id",
+                    "data_type": "string",
+                    "contains": [
+                        "splunk es investigation id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.finding_id",
+                    "data_type": "string",
+                    "contains": [
+                        "splunk es finding id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.requested_by",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.reason",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.status",
+                    "data_type": "string",
+                    "example_values": [
+                        "success",
+                        "failed"
+                    ]
+                },
+                {
+                    "data_path": "action_result.message",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "summary.total_objects",
+                    "data_type": "numeric",
+                    "example_values": [
+                        1
+                    ]
+                },
+                {
+                    "data_path": "summary.total_objects_successful",
+                    "data_type": "numeric",
+                    "example_values": [
+                        1
+                    ]
+                }
+            ],
+            "render": {
+                "type": "json",
+                "width": 12,
+                "height": 5,
+                "title": "PatchBot run"
+            },
+            "versions": "EQ(*)"
+        },
+        {
+            "action": "get change status",
+            "identifier": "get_change_status",
+            "description": "Read one PatchBot change: its model, status, approver and the per-server outcome",
+            "type": "investigate",
+            "read_only": true,
+            "parameters": {
+                "change_id": {
+                    "description": "PatchBot change ID, for example CHG-1007",
+                    "data_type": "string",
+                    "required": true,
+                    "primary": true,
+                    "contains": [
+                        "patchbot change id"
+                    ],
+                    "order": 0
+                }
+            },
+            "output": [
+                {
+                    "data_path": "action_result.data.*.change_id",
+                    "data_type": "string",
+                    "contains": [
+                        "patchbot change id"
+                    ],
+                    "column_name": "Change",
+                    "column_order": 0
+                },
+                {
+                    "data_path": "action_result.data.*.model",
+                    "data_type": "string",
+                    "column_name": "Model",
+                    "column_order": 1,
+                    "example_values": [
+                        "standard",
+                        "normal"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.status",
+                    "data_type": "string",
+                    "column_name": "Status",
+                    "column_order": 2,
+                    "example_values": [
+                        "awaiting_approval",
+                        "approved",
+                        "rejected"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.approver",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ],
+                    "column_name": "Approver",
+                    "column_order": 3
+                },
+                {
+                    "data_path": "action_result.data.*.decided_at",
+                    "data_type": "string",
+                    "column_name": "Decided",
+                    "column_order": 4
+                },
+                {
+                    "data_path": "action_result.data.*.servers",
+                    "data_type": "string",
+                    "contains": [
+                        "host name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.requested_by",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.server",
+                    "data_type": "string",
+                    "contains": [
+                        "host name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.outcome",
+                    "data_type": "string",
+                    "example_values": [
+                        "patched",
+                        "awaiting_approval",
+                        "open"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.simulated",
+                    "data_type": "boolean"
+                },
+                {
+                    "data_path": "action_result.summary.change_id",
+                    "data_type": "string",
+                    "contains": [
+                        "patchbot change id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.summary.model",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.status",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.approver",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.summary.patched",
+                    "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.summary.awaiting_approval",
+                    "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.summary.open",
+                    "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.parameter.change_id",
+                    "data_type": "string",
+                    "contains": [
+                        "patchbot change id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.status",
+                    "data_type": "string",
+                    "example_values": [
+                        "success",
+                        "failed"
+                    ]
+                },
+                {
+                    "data_path": "action_result.message",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "summary.total_objects",
+                    "data_type": "numeric",
+                    "example_values": [
+                        1
+                    ]
+                },
+                {
+                    "data_path": "summary.total_objects_successful",
+                    "data_type": "numeric",
+                    "example_values": [
+                        1
+                    ]
+                }
+            ],
+            "render": {
+                "type": "table",
+                "width": 12,
+                "height": 5,
+                "title": "Change"
+            },
+            "versions": "EQ(*)"
+        },
+        {
+            "action": "scan toolchain",
+            "identifier": "scan_toolchain",
+            "description": "Rescan PatchBot's own MCP servers with the Cisco AI Defense MCP Scanner now",
+            "type": "investigate",
+            "read_only": false,
+            "parameters": {},
+            "output": [
+                {
+                    "data_path": "action_result.data.*.verdict",
+                    "data_type": "string",
+                    "column_name": "Verdict",
+                    "column_order": 0,
+                    "example_values": [
+                        "clean",
+                        "unsafe"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.scanned_at",
+                    "data_type": "string",
+                    "column_name": "Scanned",
+                    "column_order": 1
+                },
+                {
+                    "data_path": "action_result.data.*.servers.*.server",
+                    "data_type": "string",
+                    "column_name": "Server",
+                    "column_order": 2
+                },
+                {
+                    "data_path": "action_result.data.*.servers.*.verdict",
+                    "data_type": "string",
+                    "column_name": "Server verdict",
+                    "column_order": 3,
+                    "example_values": [
+                        "SAFE",
+                        "HIGH"
+                    ]
+                },
+                {
+                    "data_path": "action_result.summary.verdict",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.servers",
+                    "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.summary.unsafe",
+                    "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.summary.unsafe_servers",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.scanned_at",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.status",
+                    "data_type": "string",
+                    "example_values": [
+                        "success",
+                        "failed"
+                    ]
+                },
+                {
+                    "data_path": "action_result.message",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "summary.total_objects",
+                    "data_type": "numeric",
+                    "example_values": [
+                        1
+                    ]
+                },
+                {
+                    "data_path": "summary.total_objects_successful",
+                    "data_type": "numeric",
+                    "example_values": [
+                        1
+                    ]
+                }
+            ],
+            "render": {
+                "type": "table",
+                "width": 12,
+                "height": 5,
+                "title": "Toolchain"
+            },
+            "versions": "EQ(*)"
+        }
+    ]
+}

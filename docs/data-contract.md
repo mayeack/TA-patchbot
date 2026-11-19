@@ -22,6 +22,22 @@ What PseudoCo Assistant's PatchBot sends to Splunk, and what TA-patchbot expects
 | `investigation_id` | ES finding or investigation reference when PatchBot knows it (`ES-00042`); empty otherwise |
 | `finding_id` | PatchBot finding ID (`PB-<owner>-<cve>`) when the event concerns one finding |
 
+### Automation runs (2.0)
+
+A run started from Splunk SOAR (the PatchBot connector's *patch servers*, PatchBot's
+`/api/patchbot/automation/remediate`) or by the Change Board approval of such a run's change
+carries these on **every** session, tool, change and patch event it writes. TA-patchbot's resolve
+search links the run to the ES investigation through them.
+
+| Field | Example |
+|---|---|
+| `investigation_id` | the ES investigation the SOAR action named (`ES-00042` or its GUID); empty when none |
+| `es_finding_id` | the ES finding the SOAR action named (`<uuid>@@notable@@<hash>`); empty when none |
+| `requested_by` | who approved the action in ES |
+| `requested_via` | `splunk_soar` (the patch run) or `change_board_approval` (the approved change running itself) |
+| `operator`, `initiator`, `initiator_role` | the PatchBot user the run acts for, and the role PatchBot took from Duo |
+| `cve`, `change_id`, `change_model` | on tool, change and patch events: `change_model` is `standard` (pre-approved, template `SC-APACHE-SEC`) or `normal` (Change Board) |
+
 ## Sourcetypes
 
 ### `pseudoco:patchbot:vuln` — scanner reports (CIM Vulnerabilities)
@@ -120,6 +136,29 @@ One event per host and CVE per scan, sent by the Scanner MCP tool `report_vulner
 | `model` | `mistral-nemo:12b`; empty on a `workflow` call made before the run's first model turn |
 | `trace_id` | Agent Observability / OTel trace ID |
 | `args_redacted` | JSON string of the arguments with secrets removed |
+| `check_cve_gone`, `check_no_new_exposure`, `check_service_healthy` | **on `verify_patch` calls (2.0)**: the verdicts the call returned, `confident`, `not_confident` or `unsure`, as on patch events. TA-patchbot's resolve search counts a host verified when a `verify_patch` call (decision `allow` or `observe`) with `check_cve_gone = confident` is newer than the host's last open scanner report |
+
+### `pseudoco:patchbot:web` — web requests (CIM Web, 2.0)
+
+One event per request to one of the estate's web servers, as that server's access log would
+record it. The lab's attack console (`/attack-ui`, `POST /api/patchbot/attack/exploit`) replays a
+CVE-2021-41773 exploitation from one external address; the TA's exploitation rule keys on it.
+
+`event_type`: `http_request`
+
+| Field | Example | CIM |
+|---|---|---|
+| `src`, `src_ip` | the attacker's address, a TEST-NET-3 documentation address (RFC 5737), never a real host | src |
+| `dest`, `site` | `web-prod-01` | dest, site |
+| `http_method` | `GET`, `POST` | http_method |
+| `uri_path` | `/icons/.%2e/%2e%2e/%2e%2e/%2e%2e/etc/passwd`, percent-encoding kept as logged | uri_path |
+| `url` | `http://web-prod-01/icons/.%2e/...` | url |
+| `status` | `200`, `403` | status |
+| `bytes_out` | `1892` | bytes_out |
+| `http_user_agent` | `curl/7.68.0` | http_user_agent |
+| `action` | `allowed` (status < 400), `blocked` | action |
+| `vendor_product`, `server_version` | `Apache HTTP Server`, `2.4.49` | vendor_product |
+| `request_time` | ISO 8601 | |
 
 ### `pseudoco:patchbot:session` — who started PatchBot
 
@@ -144,6 +183,10 @@ One event per host and CVE per scan, sent by the Scanner MCP tool `report_vulner
 | `answer`, `actor` | the exposure answer and who gave it |
 | `advisory_id`, `advisory_poisoned` | for the Lab 4 Demo Control |
 | `cve`, `package`, `version_before`, `version_after` | for a rollback |
+
+TA-patchbot's resolve search (2.0) treats `estate_reset` as reopening every host of the estate,
+and `package_rolled_back` as reopening that host for that CVE: a verification made before either
+no longer counts.
 
 ### `pseudoco:patchbot:mcp_scan` — Cisco MCP Scanner verdicts and MCP connections (CIM Vulnerabilities)
 

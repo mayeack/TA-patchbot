@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ES Premier runbook: set up a stack for the Splunk-first PatchBot labs</title>
+<style>
+:root {
+  --bg: #ffffff; --fg: #1c1e21; --muted: #5c6370; --border: #d7dae0;
+  --code-bg: #f5f6f8; --accent: #0b5fff; --thead: #f0f2f5;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14161a; --fg: #e4e6eb; --muted: #9aa0a6; --border: #333740;
+    --code-bg: #1c1f24; --accent: #5b9bff; --thead: #1f232a;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14161a; --fg: #e4e6eb; --muted: #9aa0a6; --border: #333740;
+  --code-bg: #1c1f24; --accent: #5b9bff; --thead: #1f232a;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); margin: 0;
+  font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  padding: 2.5rem 1rem 5rem;
+}
+main { max-width: 62rem; margin: 0 auto; }
+h1, h2, h3, h4 { line-height: 1.25; margin: 2.2rem 0 .85rem; font-weight: 650; }
+h1 { font-size: 2rem; margin-top: 0; letter-spacing: -.02em; }
+h2 { font-size: 1.45rem; padding-bottom: .35rem; border-bottom: 1px solid var(--border); }
+h3 { font-size: 1.15rem; }
+p, ul, ol { margin: 0 0 1rem; }
+li { margin: .3rem 0; }
+a { color: var(--accent); }
+hr { border: 0; border-top: 1px solid var(--border); margin: 2.5rem 0; }
+code {
+  background: var(--code-bg); padding: .15em .4em; border-radius: 4px;
+  font: .875em/1.5 ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+pre {
+  background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
+  padding: .9rem 1rem; overflow-x: auto; margin: 0 0 1.2rem;
+}
+pre code { background: none; padding: 0; font-size: .85em; overflow-wrap: normal; }
+.table-wrap { overflow-x: auto; margin: 0 0 1.3rem; }
+table { border-collapse: collapse; width: 100%; font-size: .93em; }
+th, td { border: 1px solid var(--border); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { background: var(--thead); font-weight: 620; }
+</style>
+</head>
+<body>
+<main>
+<h1 id="es-premier-runbook-set-up-a-stack-for-the-splunk-first-patchbot-labs">ES Premier runbook: set up a stack for the Splunk-first PatchBot labs</h1>
+<p>How to take an ES Premier Splunk Cloud stack and its paired SOAR from "TA-patchbot 2.0 installed"
+to "an attendee's attack raises a finding, the AI SOC analyst patches through PatchBot, and the
+investigation resolves itself". <code>tools/postdeploy.py</code> does it in one run; every step also has a
+Splunk Web path for a stack whose management port you cannot reach.</p>
+<p>Target as of 2026-11-19: stack <code>prd-shw-0ac567cc25243a</code> (Splunk Cloud 10.5, ES 8.8 Premier),
+paired SOAR <code>prd-shw-d070e3c77d469c</code> (8.8.0), expiring 2026-11-22.</p>
+<h2 id="what-gets-set-up">What gets set up</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Step</th>
+<th>What</th>
+<th><code>postdeploy.py</code></th>
+<th>By hand</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Index <code>patchbot</code></td>
+<td>ACS, or the search head index manager</td>
+<td>Settings &gt; Indexes &gt; New Index</td>
+</tr>
+<tr>
+<td>2</td>
+<td>HEC token <code>patchbot</code> (index <code>patchbot</code> only)</td>
+<td>ACS, or <code>splunk_httpinput</code></td>
+<td>Settings &gt; Data inputs &gt; HTTP Event Collector</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>patchbot</code> as a default search index of admin, ess_admin, ess_analyst</td>
+<td>yes (never widens allowed indexes)</td>
+<td>Settings &gt; Roles &gt; Indexes &gt; Default</td>
+</tr>
+<tr>
+<td>4</td>
+<td>SOAR app <strong>PatchBot</strong> and asset <code>patchbot</code></td>
+<td>SOAR REST</td>
+<td>SOAR &gt; Apps &gt; Install App, then Configure New Asset</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Exploited Vulnerability Response Plan, and investigation type <code>exploited_vulnerability</code> carrying it</td>
+<td>KV + Mission Control API</td>
+<td>see R3</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Enable the detection and the resolve search</td>
+<td>yes</td>
+<td>ES &gt; Content management; Settings &gt; Searches, reports, and alerts</td>
+</tr>
+<tr>
+<td>7</td>
+<td>AI SOC analyst on for the detection, with the plan as its preferred plan</td>
+<td><code>es_ai_settings</code> <code>ai_triage_detections</code></td>
+<td>Configure &gt; AI &gt; AI SOC analyst &gt; Detections</td>
+</tr>
+<tr>
+<td>8</td>
+<td>PatchBot connector on "Ask for approval", default asset <code>patchbot</code></td>
+<td><code>es_ai_settings</code> <code>ai_triage_connectors</code></td>
+<td>Configure &gt; AI &gt; AI SOC analyst &gt; Connectors</td>
+</tr>
+<tr>
+<td>9</td>
+<td>Verify</td>
+<td>read-only</td>
+<td>R5</td>
+</tr>
+</tbody>
+</table></div>
+<p>The two searches ship disabled. The detection names <code>exploited_vulnerability</code>, and ES reports a
+missing type and opens the finding as the default type (no plan) until step 5 has run. The resolve
+search writes to ES.</p>
+<h2 id="r0-before-you-start">R0. Before you start</h2>
+<ul>
+<li><strong>TA-patchbot 2.0</strong> is installed: Splunk Web &gt; Apps &gt; Install app from file &gt;
+  <code>TA-patchbot-2.0.0.tgz</code> (built by <code>bash package.sh</code>; it passes Splunk Cloud vetting, then
+  "Acknowledge and Install"; no restart needed).</li>
+<li><strong>SOAR is paired</strong> (Configure &gt; Splunk SOAR &gt; Pairing shows the paired tenant). The AI SOC
+  analyst's Connectors and Detections pages appear only after pairing.</li>
+<li><strong>The PatchBot box</strong> runs the DemoBot build with the automation API
+  (<code>docs/patchbot-automation-api.md</code>) and has:</li>
+<li><code>PATCHBOT_AUTOMATION_TOKEN</code>: a long random value. Without it the automation routes answer 503.</li>
+<li><code>PATCHBOT_AUTOMATION_OWNER</code>: the shared estate, default <code>pseudoco</code>.</li>
+<li><code>PATCHBOT_HEC_URL</code> = <code>https://http-inputs-&lt;stack&gt;.splunkcloud.com:443/services/collector/event</code>,
+    <code>PATCHBOT_HEC_TOKEN</code> (step 2) and <code>PATCHBOT_HEC_INDEX = patchbot</code>.</li>
+<li>Optionally <code>PATCHBOT_SPLUNK_MCP_URL</code>, so PatchBot reads the investigation through the Splunk MCP
+    Server; a failed read is reported, never fatal.</li>
+<li><strong>splunkd :8089 reachable</strong> from where you run the script. On Splunk Cloud that is the
+  <code>search-api</code> IP allowlist. Changing it is a security setting and your call: ACS
+  <code>ip-allowlist</code> for the feature <code>search-api</code>, or ask the stack owner. Otherwise use R3 for the
+  ES side and run only <code>--soar-only</code> here.</li>
+</ul>
+<h2 id="r1-run-the-post-deploy-script">R1. Run the post-deploy script</h2>
+<pre><code class="language-bash">export SPLUNK_ADMIN_PASSWORD='...'          # or SPLUNK_TOKEN (a Splunk authentication token)
+export SPLUNK_ACS_TOKEN='...'               # optional: steps 1-2 through ACS
+export SOAR_AUTH_TOKEN='...'                # ph-auth-token of a SOAR admin (or SOAR_PASSWORD + --soar-username)
+export PATCHBOT_ACCESS_KEY='...'            # the room access key
+export PATCHBOT_AUTOMATION_TOKEN='...'      # the box's PATCHBOT_AUTOMATION_TOKEN
+</code></pre>
+<pre><code class="language-bash">python3 tools/postdeploy.py --stack https://prd-shw-0ac567cc25243a.splunkcloud.com --soar-url https://prd-shw-d070e3c77d469c.soar.splunkcloud.com --patchbot-url https://pseudocoassistant.com --out patchbot-stack.json --soar-smoke-test --dry-run
+</code></pre>
+<p>Read the per-step report, then run the same command without <code>--dry-run</code>. Secrets are read from the
+environment only and printed by their last 4 characters; the HEC token goes to <code>--out</code> (mode 0600).
+Every step is idempotent: a re-run converges and writes only what changed.</p>
+<p>Useful switches:</p>
+<ul>
+<li><code>--soar-only</code> runs step 4 and needs no splunkd.</li>
+<li><code>--es-only</code> runs steps 5-9. With no SOAR credential it finds the PatchBot app and asset through
+  the ES pairing proxy, read-only, to bind the plan.</li>
+<li><code>--skip-index-hec</code> skips steps 1-2.</li>
+<li><code>--insecure</code> skips splunkd TLS checks. <code>--patchbot-insecure</code> writes <code>verify_ssl = false</code> on the
+  asset.</li>
+</ul>
+<p><code>--soar-smoke-test</code> runs only <strong>test connectivity</strong>, on a scratch container that it closes
+afterwards. It never runs patch servers.</p>
+<h2 id="r2-what-each-step-writes">R2. What each step writes</h2>
+<ul>
+<li><strong>Plan</strong> (step 5): KV <code>missioncontrol/mc_response_templates</code>, <code>_key
+  patchbot_exploited_vulnerability</code>. Every string is URL-encoded as Mission Control stores it.
+  <code>soar_binding</code> becomes real <code>suggestions.actions[]</code>: Remediate gets <strong>patch servers</strong>, Verify
+  gets <strong>get change status</strong>, each with the tenant's app and asset IDs. Actions an analyst
+  attached in the ES UI survive a re-run.</li>
+<li><strong>Investigation type</strong> (step 5): Mission Control <code>v1/investigationtypes</code>, read first. It is
+  created with the plan, or the plan is added to the type's <code>response_template_ids</code> with every
+  other plan kept.</li>
+<li><strong>AI SOC analyst</strong> (step 7): <code>es_ai_settings/ai_triage_detections</code>. The script merges
+  <code>enabled["PatchBot - Active Exploitation of Known Vulnerability - Rule+TA-patchbot"] = null</code>
+  and <code>settings[...].preferred_response_template_id = &lt;plan&gt;</code>; every other detection is kept.</li>
+<li><strong>Connector</strong> (step 8): <code>es_ai_settings/ai_triage_connectors</code>, entry keyed by the PatchBot SOAR
+  app ID. The script sets <code>is_ai_triage_enabled = true</code>, every PatchBot action to true in
+  <code>actions_ai_triage_status</code> and to <code>{"prompt": {"required": true}}</code> in <code>actions_policy</code> (the UI's
+  "Ask for approval"), and <code>default_asset_id</code> to the asset. Other connectors are untouched.
+  Installing an app on SOAR adds it to this list on its own, with the agent off.</li>
+</ul>
+<h2 id="r3-by-hand-in-splunk-web">R3. By hand in Splunk Web</h2>
+<ol>
+<li><strong>Index</strong>: Settings &gt; Indexes &gt; New Index &gt; <code>patchbot</code>, Events, 90 days.</li>
+<li><strong>HEC</strong>: Settings &gt; Data inputs &gt; HTTP Event Collector &gt; New Token &gt; <code>patchbot</code>. Set source
+   type <code>pseudoco:patchbot:tool</code> and the allowed index <code>patchbot</code> only. Put the token on the
+   PatchBot box.</li>
+<li><strong>Roles</strong>: Settings &gt; Roles &gt; admin, ess_admin, ess_analyst &gt; Indexes &gt; tick <code>patchbot</code> under
+   Default.</li>
+<li><strong>SOAR</strong>: Apps &gt; Install App &gt; <code>soar_apps/patchbot.tgz</code>. Then Configure New Asset <code>patchbot</code>
+   with <code>base_url</code>, <code>access_key</code>, <code>automation_token</code> and <code>verify_ssl</code>, and run Test
+   Connectivity.</li>
+<li><strong>Plan and type</strong>: the plan is a KV record, so it has no Splunk Web form. Either run
+   <code>python3 tools/postdeploy.py --es-only ...</code> from a host that reaches :8089, or build the
+   encoded record with <code>tools/postdeploy_steps.py</code> (<code>encode_plan(load_plan())</code>). Then POST it
+   from a signed-in Splunk Web tab to
+   <code>/en-US/splunkd/__raw/servicesNS/nobody/missioncontrol/storage/collections/data/mc_response_templates</code>
+   (header <code>X-Splunk-Form-Key</code> from the <code>splunkweb_csrf_token_&lt;port&gt;</code> cookie). After that:
+   Configure &gt; Findings and investigations &gt; Investigation types &gt; New, name
+   <code>exploited_vulnerability</code>, assign <strong>Exploited Vulnerability Response Plan</strong>. In the plan,
+   add the PatchBot actions to the Remediate task (patch servers) and the Verify task (get
+   change status).</li>
+<li><strong>Searches</strong>: ES &gt; Content management &gt; enable <strong>PatchBot - Active Exploitation of Known
+   Vulnerability - Rule</strong>. Settings &gt; Searches, reports, and alerts (app TA-patchbot) &gt; enable
+   <strong>PatchBot - ES - Resolve Verified Investigations</strong>.</li>
+<li><strong>AI SOC analyst</strong>: Configure &gt; AI &gt; AI SOC analyst &gt; Detections. Set the filter "AI triage
+   status" to All, then use the rule's pencil: Agent triage On, response plan Exploited
+   Vulnerability Response Plan.</li>
+<li><strong>Connector</strong>: Configure &gt; AI &gt; AI SOC analyst &gt; Connectors &gt; PatchBot. Enable it, tick its
+   four actions, set each to <strong>Ask for approval</strong>, and set the default asset <code>patchbot</code>.</li>
+</ol>
+<h2 id="r4-permissions">R4. Permissions</h2>
+<ul>
+<li>If ES enforces granular SOAR asset access control, add <code>es_soar_integration_user_role</code> to the
+  PatchBot app's and asset's access control in SOAR. Otherwise the agent's run is denied.</li>
+<li>The resolve search runs as <code>admin</code> (it needs <code>mc_investigation_write</code> and
+  <code>edit_notable_events</code>). <code>| patchbotresolve</code> is readable by admin and sc_admin only.</li>
+<li>If the stack restricts status transitions (ES review status transitions), the role must be
+  allowed to move an investigation to Resolved. A refused transition comes back as
+  <code>resolve_status = failed</code> with Mission Control's message.</li>
+</ul>
+<h2 id="r5-verify-the-lab-end-to-end-15-min">R5. Verify: the lab, end to end (15 min)</h2>
+<ol>
+<li><strong>Attack</strong>: on the box's <code>/attack-ui</code>, replay against <code>web-prod-01</code>. Within about 2 minutes ES
+   shows <strong>Active exploitation of CVE-2021-41773 on web-prod-01</strong> (critical, type
+   <code>exploited_vulnerability</code>), with risk on <code>web-prod-01</code> (80) and <code>203.0.113.66</code> (60). The
+   drill-down shows the requests and the scanner reports. Check the data first:</li>
+</ol>
+<p><code>spl
+   `patchbot_web` earliest=-30m | stats count by dest, src, status, http_method</code></p>
+<ol>
+<li><strong>AI SOC analyst</strong>: the finding's AI Analysis appears, and the investigation opens with the
+   Exploited Vulnerability Response Plan.</li>
+<li><strong>Denied operator</strong>: in the agentic chat, ask <em>"Using PatchBot, patch servers for CVE-2021-41773
+   as ravi.patel. Reason: <investigation id> active exploitation"</em>. The agent asks for approval
+   (step 8), runs it, and the summary shows 0 patched and 4 denied (<code>deny-patch-outside-role-os</code>).</li>
+<li><strong>Linux operator</strong>: the same as <code>dana.lee</code>. The summary shows 2 patched (web-dev-01,
+   web-stg-01 under the standard change) and 2 awaiting approval (the normal change for
+   web-prod-01 and web-prod-02).</li>
+<li><strong>Change Board</strong>: a Change Approver (<code>sam.ortiz</code>) approves the normal change in PatchBot. The
+   approval runs the production patches. <em>"Using PatchBot, get change status for CHG-..."</em>
+   reports approved and 2 patched.</li>
+<li><strong>Resolve</strong>: within a minute of the last verified fix the investigation is <strong>Resolved</strong>
+   (disposition True Positive - Suspicious Activity), its findings follow, and it carries the
+   note <strong>PatchBot: verified fix</strong> naming the changes and the four servers.</li>
+</ol>
+<p>To see what the resolve step would do without writing:</p>
+<pre><code class="language-spl">| makeresults | eval investigation_id=&quot;&lt;ES-000nn&gt;&quot;, cve=&quot;CVE-2021-41773&quot;, estate_owner=&quot;pseudoco&quot;, servers=split(&quot;web-dev-01,web-stg-01,web-prod-01,web-prod-02&quot;, &quot;,&quot;) | patchbotresolve dry_run=true | table resolve_*
+</code></pre>
+<p>Run the resolve search's own SPL (without the final <code>| patchbotresolve</code>) to see which
+investigations are ready. A row missing there usually means a server has no <code>verify_patch</code> call
+with <code>check_cve_gone = confident</code> newer than its last open report.</p>
+<h2 id="not-yet-verified-on-a-live-stack">Not yet verified on a live stack</h2>
+<p>Everything here is covered by offline tests against the Mission Control 6.5.1 (ES 8.5.1) source
+and the ES 8.8 <code>es_ai_settings</code> shapes read from <code>prd-shw-0ac567cc25243a</code> on 2026-11-19. Not yet
+exercised live:</p>
+<ul>
+<li>The detection on real attack-console events: inline <code>earliest=</code> per OR clause was checked on
+  Splunk 10.4, and the join logic on simulated rows.</li>
+<li><code>| patchbotresolve</code> writing through <code>public/v2/investigations</code> on ES 8.8, including
+  <code>inherit_fields=true</code> carrying the status to the findings, and resolving a standalone finding
+  by its finding ID.</li>
+<li>Whether ES 8.8 shows SOAR action names in a finding's <strong>Recommended actions</strong>. The next steps
+  and the plan carry the same names either way.</li>
+<li>The SOAR app on SOAR 8.8: install, asset form and the four actions against the real automation
+  API.</li>
+<li>PatchBot putting <code>check_cve_gone</code> on its <code>verify_patch</code> tool calls (data contract, 2.0).
+  Without it, nothing resolves.</li>
+<li>The resolve search's reset and rollback rule. An <code>estate_reset</code> or a <code>package_rolled_back</code>
+  newer than a host's last verification reopens the host. It was only covered by the conf tests:
+  the laptop Splunk stopped answering searches before it could run on simulated rows.</li>
+</ul>
+<h2 id="rollback">Rollback</h2>
+<ul>
+<li>ES: disable the two searches. In the AI SOC analyst, turn the detection off and set PatchBot's
+  connector off. Delete the plan in the ES UI if wanted. Existing findings and investigations are
+  unaffected. The investigation type cannot be deleted through Mission Control's API (DELETE
+  answers 405).</li>
+<li>SOAR: delete the <code>patchbot</code> asset and the PatchBot app.</li>
+<li>Splunk: delete the <code>patchbot</code> HEC token. The index can stay.</li>
+</ul>
+</main>
+</body>
+</html>
