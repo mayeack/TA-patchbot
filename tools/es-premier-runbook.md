@@ -176,11 +176,24 @@ with `check_cve_gone = confident` newer than its last open report.
 ## Not yet verified on a live stack
 
 Everything here is covered by offline tests against the Mission Control 6.5.1 (ES 8.5.1) source
-and the ES 8.8 `es_ai_settings` shapes read from `prd-shw-0ac567cc25243a` on 2026-11-19. Not yet
-exercised live:
+and the ES 8.8 `es_ai_settings` shapes read from `prd-shw-0ac567cc25243a` on 2026-11-19.
 
-- The detection on real attack-console events: inline `earliest=` per OR clause was checked on
-  Splunk 10.4, and the join logic on simulated rows.
+Checked on real events (2026-11-19), from the live box `pseudocoassistant.com` (PatchBot from
+PR #121), whose HEC still pointed at the laptop's Splunk. The laptop ran TA 1.1.0, so the macros
+were expanded by hand:
+
+- **Detection.** The 15:16 attack replay against `web-prod-01` gave exactly one row. It named
+  `203.0.113.66`, 3 traversal requests answered 200 (GET and POST, 2 paths), production, 2.4.49
+  fixed in 2.4.51, publicly exposed, KEV true, EPSS 0.99992, and all four web servers affected.
+  The time windows were widened to reach the replay; the live 15-minute and 5-minute freshness
+  is still to see.
+- **Resolve scope.** The `pseudoco` estate showed 4 servers in scope for CVE-2021-41773 and
+  0 verified. The two `verify_patch` calls predate the check fix below, and the 15:17:52
+  `estate_reset` reopened every server, as the reset rule intends. No run carried an
+  investigation ID, so nothing reached `| patchbotresolve`.
+
+Not yet exercised live:
+
 - `| patchbotresolve` writing through `public/v2/investigations` on ES 8.8, including
   `inherit_fields=true` carrying the status to the findings, and resolving a standalone finding
   by its finding ID.
@@ -188,11 +201,13 @@ exercised live:
   and the plan carry the same names either way.
 - The SOAR app on SOAR 8.8: install, asset form and the four actions against the real automation
   API.
-- PatchBot putting `check_cve_gone` on its `verify_patch` tool calls (data contract, 2.0).
-  Without it, nothing resolves.
-- The resolve search's reset and rollback rule. An `estate_reset` or a `package_rolled_back`
-  newer than a host's last verification reopens the host. It was only covered by the conf tests:
-  the laptop Splunk stopped answering searches before it could run on simulated rows.
+- `check_cve_gone` on `verify_patch` tool calls. It is in DemoBot `4b769b8`
+  (`fix/patchbot-verify-checks`) and deploys with PatchBot's HEC repoint to the stack. After the
+  deploy, check:
+
+  ```spl
+  `patchbot_tool` tool_name="verify_patch" | stats count by check_cve_gone, decision
+  ```
 
 ## Rollback
 
