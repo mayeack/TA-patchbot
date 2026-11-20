@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 2.0.2  
+Version: 2.0.3  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -200,24 +200,26 @@ The TA does **not** seed it in-product: no search or command writes plans.
 The 2.0 Exploited Vulnerability Response Plan is seeded by
 `tools/postdeploy.py` (step 5, with its SOAR task actions bound). Seed this
 1.x plan once per stack into Mission Control's `mc_response_templates` KV
-collection, as an admin. Mission Control stores every string URL-encoded
-(`encodeURIComponent`: parentheses and `!~*'` stay literal), so encode on
-write and drop the `_comment` key:
+collection, as an admin, in the shape the stack's Mission Control reads:
+
+- **ES 8.8 (Mission Control 6.8)**: plain text, with an id on every phase and
+  task (`tools/postdeploy_steps.py`'s `mc_shape` adds them, stable across
+  re-runs). Without phase ids, **Start investigation** on a finding whose type
+  carries the plan fails ("Failure when ingesting finding").
+- **ES 8.5 (Mission Control 6.5)**: every string URL-encoded
+  (`encodeURIComponent`: parentheses and `!~*'` stay literal).
 
 ```bash
 python3 - <<'EOF' > patchbot_plan.json
-import json, time, urllib.parse
-def enc(o):
-    if isinstance(o, dict):
-        return {k: enc(v) for k, v in o.items() if not k.startswith('_comment')}
-    if isinstance(o, list):
-        return [enc(v) for v in o]
-    if isinstance(o, str):
-        return urllib.parse.quote(o, safe="!~*'()")
-    return o
-plan = json.load(open('default/data/response_plans/patchbot_vulnerability_remediation.json'))
-plan['create_time'] = plan['update_time'] = int(time.time())
-print(json.dumps(enc(plan)))
+import json, sys, time
+sys.path.insert(0, 'tools')
+import postdeploy_steps as steps
+plan = steps.load_plan('default/data/response_plans/patchbot_vulnerability_remediation.json')
+now = int(time.time())
+plan['create_time'] = plan['update_time'] = now
+steps.mc_shape(plan, now)
+es88 = True    # False on ES 8.5: Mission Control 6.5 stores every string URL-encoded
+print(json.dumps(plan if es88 else steps.encode_plan(plan)))
 EOF
 curl -k -u <admin> -H 'Content-Type: application/json' -d @patchbot_plan.json \
     https://<search-head>:8089/servicesNS/nobody/missioncontrol/storage/collections/data/mc_response_templates
@@ -251,7 +253,7 @@ python3 -I -m unittest discover -s tools/tests     # conf, SPL, dashboard, resol
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-<version>.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.2.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.3.tgz --included-tags cloud
 ```
 
 `tools/`, its tests and `soar_apps/` are never in the TA package. The
@@ -270,6 +272,24 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 (`mc_incident_types`) by hand if needed.
 
 ## Changelog
+
+### v2.0.3 (2026-11-20)
+
+Same app runtime as 2.0.2 (only this README and the dev-only tools changed): a
+stack on 2.0.2 does not need 2.0.3.
+
+- CHANGED: `tools/postdeploy.py` step 5 seeds the Exploited Vulnerability
+  Response Plan in the shape the stack's Mission Control reads, and reports
+  it. On Mission Control 6.8 (ES 8.8) that is the shape the ES UI writes:
+  plain text; stable ids, times and working fields on every phase and task
+  (without phase ids Start investigation failed); and plan actions bound by
+  their SOAR app_action id (`action` = the id, `type` = the action name).
+  Earlier Mission Control keeps the URL-encoded, by-name format.
+- ADDED: `--soar-action-ids "patch servers=<id>,get change status=<id>"` for an
+  ES 8.8 run through the ES pairing proxy, which never returns the action ids;
+  without them (or a SOAR credential) the binding is reported, not written.
+- CHANGED: the runbook and the 1.x plan's seeding recipe describe both formats;
+  the runbook records the 2026-11-20 live run of the whole lab on ES 8.8.
 
 ### v2.0.2 (2026-11-20)
 

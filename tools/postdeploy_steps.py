@@ -39,12 +39,14 @@ import base64
 import io
 import json
 import os
+import re
 import ssl
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -69,6 +71,10 @@ SOAR_ASSET_NAME = 'patchbot'
 SOAR_ACTIONS = ('test connectivity', 'patch servers', 'get change status', 'scan toolchain')
 TRIAGE_KEY = '{}+{}'.format(DETECTION, APP_NAME)
 URI_SAFE = "!~*'()"        # encodeURIComponent leaves these literal (Mission Control plan encoding)
+# Mission Control 6.8 (ES 8.8) stores plan text plainly and binds a plan action by its SOAR app_action
+# id; older Mission Control (ES 8.5, 6.5.1) stores every string URL-encoded and binds by action name.
+MC_PLAIN_FROM = (6, 8)
+PLAN_ES88, PLAN_LEGACY = 'es88', 'legacy'
 
 
 def last4(secret):
@@ -318,7 +324,9 @@ class SoarViaEsProxy(object):
         return None
 
     def app_actions(self, app_id):
-        code, data = self._get('app/{}'.format(app_id))
+        """Action names only: the proxy's app record lists _pretty_actions (with pretty=true on ES 8.8)
+        but never the app_action ids an ES 8.8 plan binds by."""
+        code, data = self._get('app/{}'.format(app_id), {'pretty': 'true'})
         record = (data or {}).get('payload', data) if isinstance(data, dict) else {}
         return dict((item.get('name'), {'action': item.get('name'), 'type': item.get('type', 'generic')})
                     for item in (record or {}).get('_pretty_actions') or [])
@@ -619,10 +627,70 @@ def iter_tasks(plan):
             yield phase, task
 
 
-def bind_actions(plan, app, asset, actions, rep, label):
+def mc_version(splunkd):
+    """Mission Control's version as a tuple, (6, 8, 0) on ES 8.8; None if it cannot be read."""
+    code, data = splunkd.get_json('/services/apps/local/missioncontrol')
+    try:
+        raw = data['entry'][0]['content']['version']
+    except (TypeError, KeyError, IndexError):
+        return None
+    numbers = re.findall(r'\d+', str(raw))
+    return tuple(int(n) for n in numbers[:3]) if numbers else None
+
+
+def plan_format(version):
+    """es88 (plain text, actions by SOAR id) from Mission Control 6.8; legacy otherwise, an unreadable
+    version included, which is what the TA wrote before ES 8.8."""
+    return PLAN_ES88 if version and tuple(version[:2]) >= MC_PLAIN_FROM else PLAN_LEGACY
+
+
+def parse_action_ids(text):
+    """'patch servers=2794,get change status=2795' -> {'patch servers': '2794', ...}."""
+    out = {}
+    for part in (text or '').split(','):
+        name, sep, value = part.partition('=')
+        if sep and name.strip() and value.strip().isdigit():
+            out[name.strip()] = value.strip()
+    return out
+
+
+def mc_shape(plan, now):
+    """Give phases, tasks and suggestion items the fields the ES UI writes and Mission Control 6.8 reads:
+    stable ids (uuid5 of the plan key and names, so a re-run keeps them), create and update times, and a
+    task's working fields. Without a phase id, Start investigation fails ("Failure when ingesting
+    finding": KeyError 'id' in create_response_plans, ES 8.8)."""
+    def stable_id(*parts):
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, '/'.join([plan['_key']] + [str(p) for p in parts])))
+
+    for phase in plan.get('phases') or []:
+        phase.setdefault('id', stable_id('phase', phase.get('name')))
+        phase.setdefault('create_time', now)
+        phase.setdefault('update_time', now)
+        for task in phase.get('tasks') or []:
+            where = ('task', phase.get('name'), task.get('name'))
+            task.setdefault('id', stable_id(*where))
+            task.setdefault('tag', stable_id(*(where + ('tag',))))
+            for key, value in (('create_time', now), ('update_time', now), ('status', 'Pending'),
+                               ('is_note_required', False), ('files', []), ('notes', []), ('start_time', 0),
+                               ('end_time', 0), ('total_time_taken', 0), ('ai_executed', False),
+                               ('ai_summary', ''), ('owner', '')):
+                task.setdefault(key, value)
+            suggestions = task.setdefault('suggestions', {})
+            for kind in ('actions', 'searches', 'playbooks'):
+                for i, item in enumerate(suggestions.setdefault(kind, [])):
+                    item.setdefault('id', stable_id(*(where + (kind, i, item.get('name')))))
+                    item.setdefault('create_time', now)
+                    item.setdefault('update_time', now)
+    return plan
+
+
+def bind_actions(plan, app, asset, actions, rep, label, fmt=PLAN_LEGACY, action_ids=None):
     """suggestions.soar_binding[] -> Mission Control Action records in
-    suggestions.actions[] (the shape the missioncontrol Action model takes);
-    soar_binding is always stripped. Returns (bound, dropped)."""
+    suggestions.actions[]; soar_binding is always stripped. Returns (bound, dropped).
+    legacy (Mission Control 6.5): action = the action name, type = the action type, as the missioncontrol
+    Action model takes it. es88 (Mission Control 6.8), as the ES UI writes it: action = the SOAR
+    app_action id (from SOAR's app_action records, or action_ids), type = the action name, name
+    "<action> - <app>", last_job_id 0. An es88 binding with no id is left out and reported."""
     bound = dropped = 0
     for phase, task in iter_tasks(plan):
         suggestions = task.get('suggestions') or {}
@@ -635,7 +703,7 @@ def bind_actions(plan, app, asset, actions, rep, label):
                 rep.fail(row, 'action not offered by the {} app'.format(SOAR_APP_NAME))
                 dropped += 1
                 continue
-            suggestions.setdefault('actions', []).append({
+            record = {
                 'last_job_id': None,
                 'name': binding.get('name') or '{} ({})'.format(binding['action'], SOAR_APP_NAME),
                 'description': binding.get('description', ''),
@@ -644,18 +712,30 @@ def bind_actions(plan, app, asset, actions, rep, label):
                 'app_id': app['id'],
                 'asset': asset['id'],
                 'parameters': list(binding.get('parameters') or [{}]),
-            })
+            }
+            if fmt == PLAN_ES88:
+                action_id = (action_ids or {}).get(binding['action']) or (actions.get(binding['action']) or {}).get('id')
+                if action_id in (None, ''):
+                    rep.fail(row, 'no SOAR action id: ES 8.8 binds a plan action by its id. Give SOAR credentials '
+                                  '(the id comes from SOAR\'s app_action records; the ES pairing proxy does not '
+                                  'return it) or --soar-action-ids "{}=<id>"'.format(binding['action']))
+                    dropped += 1
+                    continue
+                record.update(action=str(action_id), type=binding['action'], last_job_id=0,
+                              name='{} - {}'.format(binding['action'], SOAR_APP_NAME))
+            suggestions.setdefault('actions', []).append(record)
             bound += 1
     return bound, dropped
 
 
-def preserve_live_actions(plan, live):
+def preserve_live_actions(plan, live, fmt=PLAN_LEGACY):
     """Keep actions/playbooks an analyst attached in the ES UI on any task the
     seed leaves without them (matched on phase and task name)."""
     if not isinstance(live, dict):
         return 0
+    readable = decode_plan(live) if fmt == PLAN_LEGACY else live
     existing = dict(((p.get('name'), t.get('name')), t.get('suggestions') or {})
-                    for p, t in iter_tasks(decode_plan(live)))
+                    for p, t in iter_tasks(readable))
     kept = 0
     for phase, task in iter_tasks(plan):
         old = existing.get((phase.get('name'), task.get('name'))) or {}
@@ -674,19 +754,27 @@ def kv_path(collection, key=None):
     return base + '/' + urllib.parse.quote(key, safe='') if key else base
 
 
-def step_plan(splunkd, rep, app=None, asset=None, actions=None, label='5. response plan'):
+def step_plan(splunkd, rep, app=None, asset=None, actions=None, label='5. response plan', action_ids=None):
     """Upsert the Exploited Vulnerability Response Plan into
-    mc_response_templates. Returns its template_id."""
+    mc_response_templates, in the shape this stack's Mission Control reads
+    (plan_format). Returns its template_id."""
     plan = load_plan()
+    version = mc_version(splunkd)
+    fmt = plan_format(version)
     code, live = splunkd.get_json(kv_path('mc_response_templates', plan['_key']))
     live = live if code == 200 and isinstance(live, dict) else None
-    bound, dropped = bind_actions(plan, app, asset, actions or {}, rep, label)
-    kept = preserve_live_actions(plan, live)
+    bound, dropped = bind_actions(plan, app, asset, actions or {}, rep, label, fmt, action_ids)
+    kept = preserve_live_actions(plan, live, fmt)
     now = int(time.time())
     plan['create_time'] = (live or {}).get('create_time') or now
     plan['update_time'] = now
-    record = encode_plan(plan)
+    plan.setdefault('generation_origin', 'manual')
+    mc_shape(plan, now)
+    record = encode_plan(plan) if fmt == PLAN_LEGACY else json.loads(json.dumps(plan))
     record['_key'] = plan['_key']
+    rep.ok(label + ' format', '{} (Mission Control {})'.format(
+        'plain text, actions by SOAR id' if fmt == PLAN_ES88 else 'URL-encoded, actions by name',
+        '.'.join(str(n) for n in version) if version else 'version unknown'))
     code, text = splunkd.call(kv_path('mc_response_templates', plan['_key']), 'POST', json_body=record)
     how = 'updated'
     if code not in (200, 201):
@@ -699,9 +787,12 @@ def step_plan(splunkd, rep, app=None, asset=None, actions=None, label='5. respon
     if bound:
         rep.ok(label + ' SOAR actions', 'bound {} task action(s) to {} asset {}'.format(
             bound, SOAR_APP_NAME, (asset or {}).get('id')))
-    elif dropped:
+    elif dropped and not (app and asset):
         rep.skip(label + ' SOAR actions', '{} binding(s) not resolved (no PatchBot app/asset yet); {} task(s) '
                                           'kept live actions; re-run after step 4'.format(dropped, kept))
+    elif dropped:
+        rep.skip(label + ' SOAR actions', '{} binding(s) not resolved (see the rows above); {} task(s) '
+                                          'kept live actions'.format(dropped, kept))
     return plan['template_id']
 
 

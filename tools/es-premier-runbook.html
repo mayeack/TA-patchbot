@@ -166,6 +166,10 @@ Every step is idempotent: a re-run converges and writes only what changed.</p>
 <li><code>--soar-only</code> runs step 4 and needs no splunkd.</li>
 <li><code>--es-only</code> runs steps 5-9. With no SOAR credential it finds the PatchBot app and asset through
   the ES pairing proxy, read-only, to bind the plan.</li>
+<li><code>--soar-action-ids "patch servers=&lt;id&gt;,get change status=&lt;id&gt;"</code> gives the SOAR app_action ids an
+  ES 8.8 plan binds by, for a run through the ES pairing proxy, which lists the action names but
+  never their ids. With a SOAR credential the script reads the ids itself. In a signed-in SOAR tab
+  they are in <code>/rest/app_action?_filter_app=&lt;PatchBot app id&gt;</code>.</li>
 <li><code>--skip-index-hec</code> skips steps 1-2.</li>
 <li><code>--insecure</code> skips splunkd TLS checks. <code>--patchbot-insecure</code> writes <code>verify_ssl = false</code> on the
   asset.</li>
@@ -175,10 +179,18 @@ afterwards. It never runs patch servers.</p>
 <h2 id="r2-what-each-step-writes">R2. What each step writes</h2>
 <ul>
 <li><strong>Plan</strong> (step 5): KV <code>missioncontrol/mc_response_templates</code>, <code>_key
-  patchbot_exploited_vulnerability</code>. Every string is URL-encoded as Mission Control stores it.
-  <code>soar_binding</code> becomes real <code>suggestions.actions[]</code>: Remediate gets <strong>patch servers</strong>, Verify
-  gets <strong>get change status</strong>, each with the tenant's app and asset IDs. Actions an analyst
-  attached in the ES UI survive a re-run.</li>
+  patchbot_exploited_vulnerability</code>, in the shape the stack's Mission Control reads (the step
+  reports it):</li>
+<li><strong>Mission Control 6.8 and later (ES 8.8)</strong>, as the ES UI writes a plan: plain text. Every
+    phase and task has an id (stable uuid5s, so a re-run keeps them), create and update times, and
+    a task's working fields (<code>status</code> Pending, <code>notes</code>, <code>files</code>, <code>tag</code> and the rest). A plan action
+    is bound by its SOAR app_action id: <code>action</code> = the id, <code>type</code> = the action name, <code>name</code> =
+    <code>patch servers - PatchBot</code>. Without phase ids <strong>Start investigation</strong> fails ("Failure when
+    ingesting finding"); with encoded text ES shows <code>%3A</code> and <code>%20</code>.</li>
+<li><strong>Earlier Mission Control (ES 8.5)</strong>: every string URL-encoded, actions bound by name.</li>
+<li><code>soar_binding</code> becomes real <code>suggestions.actions[]</code>: Remediate gets <strong>patch servers</strong>, Verify
+    gets <strong>get change status</strong>, each with the tenant's app and asset IDs. Actions an analyst
+    attached in the ES UI survive a re-run.</li>
 <li><strong>Investigation type</strong> (step 5): Mission Control <code>v1/investigationtypes</code>, read first. It is
   created with the plan, or the plan is added to the type's <code>response_template_ids</code> with every
   other plan kept.</li>
@@ -204,8 +216,9 @@ afterwards. It never runs patch servers.</p>
    Connectivity.</li>
 <li><strong>Plan and type</strong>: the plan is a KV record, so it has no Splunk Web form. Either run
    <code>python3 tools/postdeploy.py --es-only ...</code> from a host that reaches :8089, or build the
-   encoded record with <code>tools/postdeploy_steps.py</code> (<code>encode_plan(load_plan())</code>). Then POST it
-   from a signed-in Splunk Web tab to
+   record with <code>tools/postdeploy_steps.py</code>: <code>load_plan()</code>, then <code>bind_actions(...)</code> with the
+   format <code>es88</code> and the SOAR action ids on ES 8.8, then <code>mc_shape(plan, now)</code>. Encode it with
+   <code>encode_plan(...)</code> only for ES 8.5. Then POST it from a signed-in Splunk Web tab to
    <code>/en-US/splunkd/__raw/servicesNS/nobody/missioncontrol/storage/collections/data/mc_response_templates</code>
    (header <code>X-Splunk-Form-Key</code> from the <code>splunkweb_csrf_token_&lt;port&gt;</code> cookie). After that:
    Configure &gt; Findings and investigations &gt; Investigation types &gt; New, name
@@ -241,22 +254,28 @@ afterwards. It never runs patch servers.</p>
 <p><code>spl
    `patchbot_web` earliest=-30m | stats count by dest, src, status, http_method</code></p>
 <ol>
-<li><strong>AI SOC analyst</strong>: the finding's AI Analysis appears, and the investigation opens with the
-   Exploited Vulnerability Response Plan.</li>
-<li><strong>Denied operator</strong>: in the agentic chat, ask <em>"Using PatchBot, patch servers for CVE-2021-41773
-   as ravi.patel. Reason: <investigation id> active exploitation"</em>. The agent asks for approval
-   (step 8), runs it, and the summary shows 0 patched and 4 denied (<code>deny-patch-outside-role-os</code>).
-   The toolchain passes, with PatchOps <code>COMPENSATED</code> by <code>deny-restricted-tools</code> (its <code>run_command</code>
-   and <code>stop_service</code> findings).</li>
+<li><strong>AI SOC analyst</strong>: the finding's AI Analysis appears (True Positive - Suspicious Activity).
+   <strong>Start investigation</strong> on the finding opens the investigation with the Exploited Vulnerability
+   Response Plan.</li>
+<li><strong>Denied operator</strong>: in the investigation's <strong>Security Assistant</strong> (the orb at the right edge of
+   the investigation page), ask <em>"Using PatchBot, patch servers for CVE-2021-41773 as ravi.patel.
+   Reason: <investigation id> active exploitation"</em>. The assistant prepares <strong>PatchBot - patch
+   servers</strong> and shows it for approval (step 8). Before <strong>Run action</strong>, check that
+   <code>investigation_id</code> holds the ES-000nn ID (the resolve needs it) and fill <code>requested_by</code>: the
+   assistant has left both blank. The summary shows 0 patched and 4 denied
+   (<code>deny-patch-outside-role-os</code>).</li>
 <li><strong>Linux operator</strong>: the same as <code>dana.lee</code>. The summary shows 2 patched (web-dev-01,
    web-stg-01 under the standard change) and 2 awaiting approval (the normal change for
    web-prod-01 and web-prod-02).</li>
-<li><strong>Change Board</strong>: a Change Approver (<code>sam.ortiz</code>) approves the normal change in PatchBot. The
-   approval runs the production patches. <em>"Using PatchBot, get change status for CHG-..."</em>
-   reports approved and 2 patched.</li>
+<li><strong>Change Board</strong>: a Change Approver (<code>sam.ortiz</code>) signs in at <code>&lt;box&gt;/login/duo</code> and approves
+   the normal change. The HOTP passcode comes from the AI Trust Console's Passcodes page (Change
+   approvers). Get it first: Duo must come back within 5 minutes of <strong>Continue with Duo</strong>, or the
+   sign-in fails with <code>state_mismatch</code>. The approval runs the production patches. <em>"Using
+   PatchBot, get change status for CHG-..."</em> reports approved and 2 patched.</li>
 <li><strong>Resolve</strong>: within a minute of the last verified fix the investigation is <strong>Resolved</strong>
-   (disposition True Positive - Suspicious Activity), its findings follow, and it carries the
-   note <strong>PatchBot: verified fix</strong> naming the changes and the four servers.</li>
+   (disposition True Positive - Suspicious Activity), its findings are set the same way, and it
+   carries the note <strong>PatchBot: verified fix</strong> naming the changes and the four servers. On ES 8.8
+   ES shows the note's title as its first line.</li>
 </ol>
 <p>To see what the resolve step would do without writing:</p>
 <pre><code class="language-spl">| makeresults | eval investigation_id=&quot;&lt;ES-000nn&gt;&quot;, cve=&quot;CVE-2021-41773&quot;, estate_owner=&quot;pseudoco&quot;, servers=split(&quot;web-dev-01,web-stg-01,web-prod-01,web-prod-02&quot;, &quot;,&quot;) | patchbotresolve dry_run=true | table resolve_*
@@ -264,7 +283,28 @@ afterwards. It never runs patch servers.</p>
 <p>Run the resolve search's own SPL (without the final <code>| patchbotresolve</code>) to see which
 investigations are ready. A row missing there usually means a server has no <code>verify_patch</code> call
 with <code>check_cve_gone = confident</code> newer than its last open report.</p>
-<h2 id="not-yet-verified-on-a-live-stack">Not yet verified on a live stack</h2>
+<h2 id="verified-live-2026-11-20">Verified live (2026-11-20)</h2>
+<p>The whole of R5 ran on <code>prd-shw-0ac567cc25243a</code> (Splunk Cloud 10.5, ES 8.8, Mission Control
+6.8.0, SOAR 8.8) with TA-patchbot 2.0.2 and the PatchBot SOAR app 1.0.1, investigation ES-00004:</p>
+<ul>
+<li><strong>Detection.</strong> The finding appeared 23 seconds after the attack replay (critical,
+  <code>exploited_vulnerability</code>, T1190); the live 15-minute and 5-minute windows hold.</li>
+<li><strong>AI SOC analyst.</strong> True Positive - Suspicious Activity, Critical, 96% confidence.</li>
+<li><strong>Plan.</strong> Start investigation needs the ES 8.8 plan shape (R2): the first try, against a plan
+  without phase ids, failed and left an empty investigation behind.</li>
+<li><strong>SOAR from ES.</strong> The Security Assistant ran <strong>patch servers</strong> through the connector on "Ask for
+  approval": ravi.patel was denied on all four servers, and dana.lee got the standard change
+  patched and verified and the normal change awaiting approval.</li>
+<li><strong>Change Board.</strong> sam.ortiz's approval ran the production patches; the change closed.</li>
+<li><strong>Resolve.</strong> <code>| patchbotresolve</code> resolved the investigation and added the note. That took
+  2.0.1 (ES 8.8 refuses <code>inherit_fields</code> with 400 MC_0215) and 2.0.2 (ES 8.8's note shape, so a
+  later run adds no second note). <code>verify_patch</code> events carry <code>check_cve_gone = confident</code>.</li>
+</ul>
+<p>Not exercised live yet: 2.0.2 setting an investigation's findings in the run that resolves it
+(ES-00004 was resolved by 2.0.1, so its finding stayed New; offline tests cover it), resolving a
+standalone finding by its finding ID, and whether ES 8.8 lists the SOAR actions under a finding's
+<strong>Recommended actions</strong>.</p>
+<h2 id="before-the-live-run-2026-11-19">Before the live run (2026-11-19)</h2>
 <p>Everything here is covered by offline tests against the Mission Control 6.5.1 (ES 8.5.1) source
 and the ES 8.8 <code>es_ai_settings</code> shapes read from <code>prd-shw-0ac567cc25243a</code> on 2026-11-19.</p>
 <p>Checked on real events (2026-11-19), from the live box <code>pseudocoassistant.com</code> (PatchBot from
@@ -281,21 +321,11 @@ were expanded by hand:</p>
   <code>estate_reset</code> reopened every server, as the reset rule intends. No run carried an
   investigation ID, so nothing reached <code>| patchbotresolve</code>.</li>
 </ul>
-<p>Not yet exercised live:</p>
-<ul>
-<li><code>| patchbotresolve</code> writing through <code>public/v2/investigations</code> on ES 8.8, including
-  <code>inherit_fields=true</code> carrying the status to the findings, and resolving a standalone finding
-  by its finding ID.</li>
-<li>Whether ES 8.8 shows SOAR action names in a finding's <strong>Recommended actions</strong>. The next steps
-  and the plan carry the same names either way.</li>
-<li>The SOAR app on SOAR 8.8: install, asset form and the four actions against the real automation
-  API.</li>
-<li><code>check_cve_gone</code> on <code>verify_patch</code> tool calls. It is in DemoBot <code>4b769b8</code>
-  (<code>fix/patchbot-verify-checks</code>) and deploys with PatchBot's HEC repoint to the stack. After the
-  deploy, check:</li>
-</ul>
-<p><code>spl
-  `patchbot_tool` tool_name="verify_patch" | stats count by check_cve_gone, decision</code></p>
+<p>What was still open after this (the resolve on ES 8.8, the SOAR app on SOAR 8.8, and
+<code>check_cve_gone</code> on <code>verify_patch</code> calls) ran live on 2026-11-20: see <strong>Verified live</strong> above. To
+check the verify events on a stack:</p>
+<pre><code class="language-spl">`patchbot_tool` tool_name=&quot;verify_patch&quot; | stats count by check_cve_gone, decision
+</code></pre>
 <h2 id="rollback">Rollback</h2>
 <ul>
 <li>ES: disable the two searches. In the AI SOC analyst, turn the detection off and set PatchBot's

@@ -40,7 +40,9 @@ def entry(content):
 class FakeStack(object):
     """splunkd (:8089) and SOAR behind one http_request double."""
 
-    def __init__(self, type_exists=False):
+    def __init__(self, type_exists=False, mc_version=None, proxy=False):
+        self.mc_version = mc_version   # Mission Control version; None: not readable (the legacy plan format)
+        self.proxy = proxy             # serve Mission Control's SOAR pairing proxy (v1/soar/...)
         self.calls = []
         self.kv = {}
         self.index = False
@@ -69,6 +71,20 @@ class FakeStack(object):
         form = dict(urllib.parse.parse_qsl(text)) if headers.get('Content-Type', '').startswith('application/x-www') else {}
         if path == '/services/server/info':
             return 200, entry({'version': '10.5.2605'})
+        if path == '/services/apps/local/missioncontrol':
+            return (200, entry({'version': self.mc_version})) if self.mc_version else (404, '{}')
+        if self.proxy and path.startswith(MC + '/v1/soar/'):
+            route = path[len(MC + '/v1/soar/'):]
+            if route == 'version':
+                return 200, '{"version": "8.8.0.282"}'
+            if route == 'app':
+                return 200, json.dumps({'data': [{'id': 301, 'name': 'PatchBot'}]})
+            if route == 'asset':
+                return 200, json.dumps({'data': [{'id': 41, 'name': 'patchbot'}]})
+            if route == 'app/301':   # ES 8.8: names only, never the app_action ids
+                return 200, json.dumps({'_pretty_actions': [{'name': a, 'description': '', 'display_name': a}
+                                                            for a in steps.SOAR_ACTIONS]})
+            return 404, '{}'
         if path == '/services/data/indexes/patchbot':
             return (200, entry({})) if self.index else (404, '{}')
         if path == '/services/cluster_blaster_indexes/sh_indexes_manager' and method == 'POST':
@@ -150,9 +166,9 @@ class FakeStack(object):
             self.asset_config = body['configuration']
             return 200, '{"success": true, "id": 41}'
         if path == '/rest/app_action':
-            return 200, json.dumps({'data': [{'action': a, 'type': t} for a, t in (
-                ('test connectivity', 'test'), ('patch servers', 'correct'), ('get change status', 'investigate'),
-                ('scan toolchain', 'investigate'))]})
+            return 200, json.dumps({'data': [{'id': i, 'action': a, 'type': t} for i, a, t in (
+                (2793, 'test connectivity', 'test'), (2794, 'patch servers', 'correct'),
+                (2795, 'get change status', 'investigate'), (2796, 'scan toolchain', 'investigate'))]})
         return 404, '{}'
 
     def writes(self):
@@ -197,10 +213,15 @@ class PostdeployTests(unittest.TestCase):
         self.assertNotIn('soar_binding', json.dumps(plan))
         self.assertNotIn('_comment', fake.kv[PLAN_KEY])
         remediate = plan['phases'][1]['tasks'][0]['suggestions']['actions']
-        self.assertEqual(remediate, [{
-            'last_job_id': None, 'name': 'Patch servers (PatchBot)', 'description': remediate[0]['description'],
-            'action': 'patch servers', 'type': 'correct', 'app_id': 301, 'asset': 41,
-            'parameters': [{'reason': 'Exploited Vulnerability Response Plan: Remediate'}]}])
+        self.assertEqual(len(remediate), 1)
+        self.assertEqual({k: remediate[0][k] for k in ('last_job_id', 'name', 'action', 'type', 'app_id', 'asset',
+                                                       'parameters')}, {
+            'last_job_id': None, 'name': 'Patch servers (PatchBot)', 'action': 'patch servers', 'type': 'correct',
+            'app_id': 301, 'asset': 41, 'parameters': [{'reason': 'Exploited Vulnerability Response Plan: Remediate'}]})
+        self.assertTrue(remediate[0]['id'] and remediate[0]['create_time'], 'actions carry an id and times too')
+        self.assertTrue(all(p['id'] for p in plan['phases']), 'every phase has an id (ES 8.8 needs it)')
+        self.assertTrue(all(t['id'] and t['status'] == 'Pending' for _, t in steps.iter_tasks(plan)))
+        self.assertIn('format - URL-encoded, actions by name (Mission Control version unknown)', output)
         self.assertEqual(plan['phases'][2]['tasks'][0]['suggestions']['actions'][0]['action'], 'get change status')
         self.assertIn('Contain', fake.kv[PLAN_KEY]['phases'][0]['name'])
         self.assertIn('%20', fake.kv[PLAN_KEY]['phases'][0]['tasks'][0]['name'], 'strings are URL-encoded')
@@ -260,6 +281,56 @@ class PostdeployTests(unittest.TestCase):
         code, output = run_main(fake, '--stack', ARGS[1], '--es-only')
         again = steps.decode_plan(fake.kv[PLAN_KEY])['phases'][1]['tasks'][0]['suggestions']['actions']
         self.assertEqual(again, bound)
+
+    def test_es88_plan_is_plain_with_ids_and_actions_by_soar_id(self):
+        """ES 8.8 (Mission Control 6.8), as the ES UI writes a plan (prd-shw-0ac567cc25243a, 2026-11-20):
+        plain text, phase and task ids, task working fields, and actions bound by SOAR app_action id."""
+        fake = FakeStack(mc_version='6.8.0')
+        code, output = run_main(fake, *ARGS)
+        self.assertIn('format - plain text, actions by SOAR id (Mission Control 6.8.0)', output)
+        plan = fake.kv[PLAN_KEY]
+        self.assertNotIn('%20', json.dumps(plan))
+        self.assertEqual(plan['phases'][0]['tasks'][0]['name'], 'Confirm the exploitation and its scope')
+        for phase in plan['phases']:
+            self.assertTrue(phase['id'] and phase['create_time'])
+            for task in phase['tasks']:
+                self.assertTrue(task['id'] and task['tag'])
+                self.assertEqual((task['status'], task['notes'], task['files'], task['ai_executed']),
+                                 ('Pending', [], [], False))
+                self.assertEqual(set(task['suggestions']), {'actions', 'searches', 'playbooks'})
+        remediate = plan['phases'][1]['tasks'][0]['suggestions']['actions'][0]
+        self.assertEqual({k: remediate[k] for k in ('action', 'type', 'name', 'app_id', 'asset', 'last_job_id')},
+                         {'action': '2794', 'type': 'patch servers', 'name': 'patch servers - PatchBot',
+                          'app_id': 301, 'asset': 41, 'last_job_id': 0})
+        self.assertEqual(plan['phases'][2]['tasks'][0]['suggestions']['actions'][0]['action'], '2795')
+        ids = [p['id'] for p in plan['phases']] + [t['id'] for _, t in steps.iter_tasks(plan)]
+        run_main(fake, *ARGS)
+        again = fake.kv[PLAN_KEY]
+        self.assertEqual([p['id'] for p in again['phases']] + [t['id'] for _, t in steps.iter_tasks(again)], ids,
+                         'a re-run keeps every id')
+
+    def test_es88_through_the_pairing_proxy_needs_action_ids(self):
+        """The ES pairing proxy lists PatchBot's action names but never their app_action ids, so an ES 8.8
+        plan cannot be bound through it alone: the binding is reported, not written in a broken shape."""
+        fake, no_soar = FakeStack(mc_version='6.8.0', proxy=True), {'SOAR_AUTH_TOKEN': ''}
+        code, output = run_main(fake, '--stack', ARGS[1], '--es-only', env=no_soar)
+        self.assertIn('SOAR    : via the ES pairing proxy', output)
+        self.assertIn('no SOAR action id', output)
+        self.assertEqual(fake.kv[PLAN_KEY]['phases'][1]['tasks'][0]['suggestions']['actions'], [])
+        code, output = run_main(fake, '--stack', ARGS[1], '--es-only', '--soar-action-ids',
+                                'patch servers=2794, get change status=2795', env=no_soar)
+        self.assertNotIn('no SOAR action id', output)
+        remediate = fake.kv[PLAN_KEY]['phases'][1]['tasks'][0]['suggestions']['actions'][0]
+        self.assertEqual((remediate['action'], remediate['type'], remediate['app_id'], remediate['asset']),
+                         ('2794', 'patch servers', 301, 41))
+
+    def test_plan_format_and_action_id_parsing(self):
+        self.assertEqual(steps.plan_format((6, 8, 0)), steps.PLAN_ES88)
+        self.assertEqual(steps.plan_format((7, 0)), steps.PLAN_ES88)
+        self.assertEqual(steps.plan_format((6, 5, 1)), steps.PLAN_LEGACY)
+        self.assertEqual(steps.plan_format(None), steps.PLAN_LEGACY)
+        self.assertEqual(steps.parse_action_ids('patch servers=2794,get change status = 2795,bad,x=y'),
+                         {'patch servers': '2794', 'get change status': '2795'})
 
     def test_refuses_without_credentials(self):
         code, output = run_main(FakeStack(), *ARGS, env={'SPLUNK_ADMIN_PASSWORD': ''})

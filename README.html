@@ -54,7 +54,7 @@ th { background: var(--thead); font-weight: 620; }
 <main>
 <h1 id="ta-patchbot">TA-patchbot</h1>
 <p><strong>Splunk Technology Add-on for PseudoCo Assistant's PatchBot</strong></p>
-<p>Version: 2.0.2<br />
+<p>Version: 2.0.3<br />
 Author: Splunk AI Governance Team<br />
 License: Apache 2.0</p>
 <hr />
@@ -271,7 +271,7 @@ the hands:</p>
    findings follow, and adds the note "PatchBot: verified fix" naming the
    changes and servers. A host's last reopening is its latest open report, a
    <code>package_rolled_back</code> of that CVE on it, or the estate's latest
-   <code>estate_reset</code>, so a reset for the next room needs fresh verifications. On ES 8.8 Mission Control refuses <code>inherit_fields</code> (400 MC_0215, &quot;not allowed to be updated&quot;): the command then sends the same update without it and sets each included finding (the record&#39;s <code>consolidated_findings.event_id</code>) the same way, because ES 8.8 does not carry the status down.</li>
+   <code>estate_reset</code>, so a reset for the next room needs fresh verifications. On ES 8.8 Mission Control refuses <code>inherit_fields</code> (400 MC_0215, "not allowed to be updated"): the command then sends the same update without it and sets each included finding (the record's <code>consolidated_findings.event_id</code>) the same way, because ES 8.8 does not carry the status down.</li>
 </ol>
 <div class="table-wrap"><table>
 <thead>
@@ -323,22 +323,25 @@ with suggested searches through the TA's macros.</p>
 The 2.0 Exploited Vulnerability Response Plan is seeded by
 <code>tools/postdeploy.py</code> (step 5, with its SOAR task actions bound). Seed this
 1.x plan once per stack into Mission Control's <code>mc_response_templates</code> KV
-collection, as an admin. Mission Control stores every string URL-encoded
-(<code>encodeURIComponent</code>: parentheses and <code>!~*'</code> stay literal), so encode on
-write and drop the <code>_comment</code> key:</p>
+collection, as an admin, in the shape the stack's Mission Control reads:</p>
+<ul>
+<li><strong>ES 8.8 (Mission Control 6.8)</strong>: plain text, with an id on every phase and
+  task (<code>tools/postdeploy_steps.py</code>'s <code>mc_shape</code> adds them, stable across
+  re-runs). Without phase ids, <strong>Start investigation</strong> on a finding whose type
+  carries the plan fails ("Failure when ingesting finding").</li>
+<li><strong>ES 8.5 (Mission Control 6.5)</strong>: every string URL-encoded
+  (<code>encodeURIComponent</code>: parentheses and <code>!~*'</code> stay literal).</li>
+</ul>
 <pre><code class="language-bash">python3 - &lt;&lt;'EOF' &gt; patchbot_plan.json
-import json, time, urllib.parse
-def enc(o):
-    if isinstance(o, dict):
-        return {k: enc(v) for k, v in o.items() if not k.startswith('_comment')}
-    if isinstance(o, list):
-        return [enc(v) for v in o]
-    if isinstance(o, str):
-        return urllib.parse.quote(o, safe=&quot;!~*'()&quot;)
-    return o
-plan = json.load(open('default/data/response_plans/patchbot_vulnerability_remediation.json'))
-plan['create_time'] = plan['update_time'] = int(time.time())
-print(json.dumps(enc(plan)))
+import json, sys, time
+sys.path.insert(0, 'tools')
+import postdeploy_steps as steps
+plan = steps.load_plan('default/data/response_plans/patchbot_vulnerability_remediation.json')
+now = int(time.time())
+plan['create_time'] = plan['update_time'] = now
+steps.mc_shape(plan, now)
+es88 = True    # False on ES 8.5: Mission Control 6.5 stores every string URL-encoded
+print(json.dumps(plan if es88 else steps.encode_plan(plan)))
 EOF
 curl -k -u &lt;admin&gt; -H 'Content-Type: application/json' -d @patchbot_plan.json \
     https://&lt;search-head&gt;:8089/servicesNS/nobody/missioncontrol/storage/collections/data/mc_response_templates
@@ -391,7 +394,7 @@ finding ID, change ID or investigation ID.</p>
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-&lt;version&gt;.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.2.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.3.tgz --included-tags cloud
 </code></pre>
 <p><code>tools/</code>, its tests and <code>soar_apps/</code> are never in the TA package. The
 connector tests run the real urllib transport against a fake PatchBot
@@ -406,14 +409,40 @@ SOAR app and asset. Mission Control answers <code>DELETE</code> on an investigat
 with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV record
 (<code>mc_incident_types</code>) by hand if needed.</p>
 <h2 id="changelog">Changelog</h2>
+<h3 id="v203-2026-11-20">v2.0.3 (2026-11-20)</h3>
+<p>Same app runtime as 2.0.2 (only this README and the dev-only tools changed): a
+stack on 2.0.2 does not need 2.0.3.</p>
+<ul>
+<li>CHANGED: <code>tools/postdeploy.py</code> step 5 seeds the Exploited Vulnerability
+  Response Plan in the shape the stack's Mission Control reads, and reports
+  it. On Mission Control 6.8 (ES 8.8) that is the shape the ES UI writes:
+  plain text; stable ids, times and working fields on every phase and task
+  (without phase ids Start investigation failed); and plan actions bound by
+  their SOAR app_action id (<code>action</code> = the id, <code>type</code> = the action name).
+  Earlier Mission Control keeps the URL-encoded, by-name format.</li>
+<li>ADDED: <code>--soar-action-ids "patch servers=&lt;id&gt;,get change status=&lt;id&gt;"</code> for an
+  ES 8.8 run through the ES pairing proxy, which never returns the action ids;
+  without them (or a SOAR credential) the binding is reported, not written.</li>
+<li>CHANGED: the runbook and the 1.x plan's seeding recipe describe both formats;
+  the runbook records the 2026-11-20 live run of the whole lab on ES 8.8.</li>
+</ul>
 <h3 id="v202-2026-11-20">v2.0.2 (2026-11-20)</h3>
 <ul>
-<li>FIXED: ES 8.8 stores a note with an empty title and folds the title into the content, so 2.0.1&#39;s <code>| patchbotresolve</code> did not recognise PatchBot&#39;s note on a resolved investigation and added another one every minute. It now recognises both shapes.</li>
-<li>FIXED: on ES 8.8 an investigation&#39;s findings stayed New after the resolve (no <code>inherit_fields</code>). In the run that resolves the investigation the command now sets each included finding (the record&#39;s <code>consolidated_findings.event_id</code>) to the same status and disposition.</li>
+<li>FIXED: ES 8.8 stores a note with an empty title and folds the title into the
+  content, so 2.0.1's <code>| patchbotresolve</code> did not recognise PatchBot's note on a
+  resolved investigation and added another one every minute. It now recognises
+  both shapes.</li>
+<li>FIXED: on ES 8.8 an investigation's findings stayed New after the resolve
+  (no <code>inherit_fields</code>). In the run that resolves the investigation the command
+  now sets each included finding (the record's <code>consolidated_findings.event_id</code>)
+  to the same status and disposition.</li>
 </ul>
 <h3 id="v201-2026-11-20">v2.0.1 (2026-11-20)</h3>
 <ul>
-<li>FIXED: on ES 8.8 (Mission Control 6.8) <code>| patchbotresolve</code> failed with 400 MC_0215 (&quot;The following fields are not allowed to be updated: inherit_fields&quot;). It now sends the update again without <code>inherit_fields</code> when Mission Control refuses it, and the note no longer claims the findings follow.</li>
+<li>FIXED: on ES 8.8 (Mission Control 6.8) <code>| patchbotresolve</code> failed with 400
+  MC_0215 ("The following fields are not allowed to be updated:
+  inherit_fields"). It now sends the update again without <code>inherit_fields</code> when
+  Mission Control refuses it, and the note no longer claims the findings follow.</li>
 </ul>
 <h3 id="v200-2026-11-19">v2.0.0 (2026-11-19)</h3>
 <p>Splunk-first Agentic Patch Ops: the labs start and end in Enterprise Security,

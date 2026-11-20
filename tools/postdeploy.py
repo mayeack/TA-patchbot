@@ -94,6 +94,9 @@ def parse_args(argv):
     p.add_argument('--patchbot-insecure', action='store_true', help='asset verify_ssl = false')
     p.add_argument('--soar-only', action='store_true', help='step 4 only')
     p.add_argument('--es-only', action='store_true', help='steps 5-9 only')
+    p.add_argument('--soar-action-ids', default='',
+                   help='SOAR app_action ids for the plan on ES 8.8 when SOAR is reached through the ES pairing '
+                        'proxy, which does not return them: "patch servers=<id>,get change status=<id>"')
     p.add_argument('--out', help='write the HEC URL and token to this file (mode 0600)')
     p.add_argument('--dry-run', action='store_true', help='print every write instead of making it')
     return p.parse_args(argv)
@@ -184,7 +187,8 @@ def main(argv=None, env=None):
             actions = soar.app_actions(app['id'])
 
     if splunkd is not None and not args.soar_only:
-        template_id = steps.step_plan(splunkd, rep, app, asset, actions)
+        template_id = steps.step_plan(splunkd, rep, app, asset, actions,
+                                      action_ids=steps.parse_action_ids(args.soar_action_ids))
         if template_id:
             steps.step_investigation_type(splunkd, rep, template_id)
         steps.step_enable_searches(splunkd, rep)
