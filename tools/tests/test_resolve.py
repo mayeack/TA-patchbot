@@ -35,18 +35,26 @@ BASE = '/servicesNS/nobody/missioncontrol/public/v2'
 class FakeES(object):
     """investigations by display ID, findings by ID, notes per record."""
 
-    def __init__(self, status='New', notes=None, exists=True, update_code=200, note_code=201, finding=False):
+    def __init__(self, status='New', notes=None, exists=True, update_code=200, note_code=201, finding=False,
+                 refuse_inherit=False, es88=False):
         self.status, self.exists, self.update_code, self.note_code = status, exists, update_code, note_code
         self.finding = finding
+        self.refuse_inherit = refuse_inherit   # ES 8.8 (Mission Control 6.8): 400 MC_0215 on inherit_fields
+        self.es88 = es88                       # ES 8.8 record and note shapes (live, 2026-11-20)
+        self.finding_updates = []
         self.notes = list(notes or [])
         self.calls = []
 
     def record(self):
         if self.finding:
             return {'finding_id': FINDING, 'status': '1', 'status_name': self.status}
-        return {'investigation_id': INV, 'investigation_guid': 'a0b1c2d3-0000-4000-8000-000000000001',
-                'status': {'New': '1', 'In Progress': '2', 'Resolved': '4', 'Closed': '5'}.get(self.status, '1'),
-                'status_name': self.status, 'name': 'Active exploitation of CVE-2021-41773 on web-prod-01'}
+        rec = {'investigation_id': INV, 'investigation_guid': 'a0b1c2d3-0000-4000-8000-000000000001',
+               'status': {'New': '1', 'In Progress': '2', 'Resolved': '4', 'Closed': '5'}.get(self.status, '1'),
+               'status_name': self.status, 'name': 'Active exploitation of CVE-2021-41773 on web-prod-01'}
+        if self.es88:
+            rec.update(findings={'incident_ids': [FINDING.split('@@')[0]]}, count_findings=1,
+                       consolidated_findings={'event_id': FINDING, 'rule_id': FINDING, 'search_name': 'x'})
+        return rec
 
     def call(self, method, path, query=None, json_body=None):
         self.calls.append((method, path, dict(query or {}), json_body))
@@ -59,9 +67,18 @@ class FakeES(object):
             return 200, json.dumps(self.notes)
         if method == 'POST' and path.endswith('/notes'):
             if self.note_code in (200, 201):
-                self.notes.append(dict(json_body, id='n1'))
+                if self.es88:   # ES 8.8 keeps no title: it folds it into the content
+                    self.notes.append({'id': 'n1', 'title': '', 'content': json_body['title'] + '\n' + json_body['content']})
+                else:
+                    self.notes.append(dict(json_body, id='n1'))
             return self.note_code, json.dumps({'id': 'n1'} if self.note_code in (200, 201) else {'message': 'no'})
+        if method == 'POST' and path == BASE + '/investigations/' + urllib.parse.quote(FINDING, safe='@:'):
+            self.finding_updates.append(json_body)
+            return 200, json.dumps({'finding_id': FINDING})
         if method == 'POST':
+            if self.refuse_inherit and (query or {}).get('inherit_fields'):
+                return 400, json.dumps({'code': 'MC_0215', 'request_id': 'r1', 'message':
+                                        'The following fields are not allowed to be updated: inherit_fields.'})
             if self.update_code == 200:
                 self.status = json_body['status']
                 return 200, json.dumps({'investigation_guid': 'a0b1'})
@@ -97,6 +114,51 @@ class ResolveRowTests(unittest.TestCase):
         for name in ('web-dev-01', 'web-prod-02', 'CHG-1006', 'CHG-1007', '(4 of 4)', 'pseudoco', '2026-11-19'):
             self.assertIn(name, content)
         self.assertLess(fake.calls.index(update), fake.calls.index(note), 'status first, then the note')
+
+    def test_es88_refuses_inherit_fields_then_resolves_without_it(self):
+        """ES 8.8 answers 400 MC_0215 to inherit_fields (live on prd-shw-0ac567cc25243a, 2026-11-20):
+        the same update goes again without the parameter, and the note does not claim the findings follow."""
+        fake = FakeES(refuse_inherit=True)
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'resolved', out)
+        self.assertEqual(out['resolve_http'], '200')
+        refused, update, note = fake.writes()
+        self.assertEqual(refused[2], {'inherit_fields': 'true'})
+        self.assertEqual(update[1], BASE + '/investigations/' + INV)
+        self.assertEqual(update[2], {})
+        self.assertEqual(update[3], {'status': 'Resolved', 'disposition': 'True Positive - Suspicious Activity'})
+        self.assertNotIn('findings follow it', out['resolve_detail'])
+        self.assertNotIn('inherit_fields', note[3]['content'])
+        self.assertTrue(note[3]['content'].startswith(es.NOTE_MARKER + ' CVE-2021-41773'))
+
+    def test_es88_resolve_also_sets_the_included_findings(self):
+        """ES 8.8 leaves an investigation's findings New without inherit_fields (ES-00004, 2026-11-20):
+        the same update goes to each finding the record lists in consolidated_findings.event_id."""
+        fake = FakeES(refuse_inherit=True, es88=True)
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'resolved', out)
+        self.assertEqual(fake.finding_updates, [{'status': 'Resolved', 'disposition': 'True Positive - Suspicious Activity'}])
+        self.assertIn('1 included finding(s) set to Resolved', out['resolve_detail'])
+        paths = [w[1] for w in fake.writes()]
+        self.assertEqual(paths[-1], BASE + '/investigations/' + INV + '/notes', 'the note comes last')
+
+    def test_es88_note_shape_counts_as_patchbots(self):
+        """ES 8.8 stores the note with an empty title and the title folded into the content; the next run
+        must see it as PatchBot's and add nothing (2.0.1 added one every minute)."""
+        fake = FakeES(refuse_inherit=True, es88=True)
+        self.assertEqual(es.resolve_row(fake, row())['resolve_status'], 'resolved')
+        writes = len(fake.writes())
+        again = es.resolve_row(fake, row())
+        self.assertEqual(again['resolve_status'], 'already_resolved', again)
+        self.assertEqual(len(fake.writes()), writes, 'no second note, no second update')
+        self.assertTrue(es.is_patchbot_note({'title': '', 'content': es.NOTE_TITLE + '\n' + es.NOTE_MARKER + ' CVE-1'}))
+        self.assertFalse(es.is_patchbot_note({'title': '', 'content': es.NOTE_TITLE + '\nsomething else'}))
+
+    def test_other_400_is_not_retried(self):
+        fake = FakeES(update_code=400)
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'failed', out)
+        self.assertEqual(len([w for w in fake.writes() if not w[1].endswith('/notes')]), 1)
 
     def test_already_resolved_with_note_writes_nothing(self):
         fake = FakeES(status='Resolved', notes=[{'title': es.NOTE_TITLE, 'content': es.NOTE_MARKER + ' x'}])

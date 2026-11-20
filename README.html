@@ -54,7 +54,7 @@ th { background: var(--thead); font-weight: 620; }
 <main>
 <h1 id="ta-patchbot">TA-patchbot</h1>
 <p><strong>Splunk Technology Add-on for PseudoCo Assistant's PatchBot</strong></p>
-<p>Version: 2.0.0<br />
+<p>Version: 2.0.2<br />
 Author: Splunk AI Governance Team<br />
 License: Apache 2.0</p>
 <hr />
@@ -271,7 +271,7 @@ the hands:</p>
    findings follow, and adds the note "PatchBot: verified fix" naming the
    changes and servers. A host's last reopening is its latest open report, a
    <code>package_rolled_back</code> of that CVE on it, or the estate's latest
-   <code>estate_reset</code>, so a reset for the next room needs fresh verifications.</li>
+   <code>estate_reset</code>, so a reset for the next room needs fresh verifications. On ES 8.8 Mission Control refuses <code>inherit_fields</code> (400 MC_0215, &quot;not allowed to be updated&quot;): the command then sends the same update without it and sets each included finding (the record&#39;s <code>consolidated_findings.event_id</code>) the same way, because ES 8.8 does not carry the status down.</li>
 </ol>
 <div class="table-wrap"><table>
 <thead>
@@ -391,7 +391,7 @@ finding ID, change ID or investigation ID.</p>
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-&lt;version&gt;.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.0.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.2.tgz --included-tags cloud
 </code></pre>
 <p><code>tools/</code>, its tests and <code>soar_apps/</code> are never in the TA package. The
 connector tests run the real urllib transport against a fake PatchBot
@@ -406,6 +406,15 @@ SOAR app and asset. Mission Control answers <code>DELETE</code> on an investigat
 with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV record
 (<code>mc_incident_types</code>) by hand if needed.</p>
 <h2 id="changelog">Changelog</h2>
+<h3 id="v202-2026-11-20">v2.0.2 (2026-11-20)</h3>
+<ul>
+<li>FIXED: ES 8.8 stores a note with an empty title and folds the title into the content, so 2.0.1&#39;s <code>| patchbotresolve</code> did not recognise PatchBot&#39;s note on a resolved investigation and added another one every minute. It now recognises both shapes.</li>
+<li>FIXED: on ES 8.8 an investigation&#39;s findings stayed New after the resolve (no <code>inherit_fields</code>). In the run that resolves the investigation the command now sets each included finding (the record&#39;s <code>consolidated_findings.event_id</code>) to the same status and disposition.</li>
+</ul>
+<h3 id="v201-2026-11-20">v2.0.1 (2026-11-20)</h3>
+<ul>
+<li>FIXED: on ES 8.8 (Mission Control 6.8) <code>| patchbotresolve</code> failed with 400 MC_0215 (&quot;The following fields are not allowed to be updated: inherit_fields&quot;). It now sends the update again without <code>inherit_fields</code> when Mission Control refuses it, and the note no longer claims the findings follow.</li>
+</ul>
 <h3 id="v200-2026-11-19">v2.0.0 (2026-11-19)</h3>
 <p>Splunk-first Agentic Patch Ops: the labs start and end in Enterprise Security,
 and PatchBot is the hands.</p>

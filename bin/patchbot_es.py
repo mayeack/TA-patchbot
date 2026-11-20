@@ -15,6 +15,7 @@ API:
     GET  /servicesNS/nobody/missioncontrol/public/v2/investigations/<id>/notes
     POST /servicesNS/nobody/missioncontrol/public/v2/investigations/<id>?inherit_fields=true
          {"status": "Resolved", "disposition": "True Positive - Suspicious Activity"}
+         (ES 8.8 refuses inherit_fields with 400 MC_0215; the same update is then sent without it)
     POST /servicesNS/nobody/missioncontrol/public/v2/investigations/<id>/notes
          {"title": "PatchBot: verified fix", "content": "..."}
 
@@ -147,8 +148,9 @@ def _listed(values):
     return ', '.join(shown) + (' and {} more'.format(more) if more > 0 else '')
 
 
-def note_content(row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION):
-    """The note PatchBot leaves on the investigation: counts, names and IDs only."""
+def note_content(row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION, inherited=True):
+    """The note PatchBot leaves on the investigation: counts, names and IDs only. ``inherited`` says
+    whether Mission Control took inherit_fields (ES 8.5) so the findings follow the status."""
     cve = first(row.get('cve')) or 'the CVE'
     estate = first(row.get('estate_owner')) or 'its'
     servers = clean(row.get('servers'))
@@ -163,8 +165,12 @@ def note_content(row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION):
     if when:
         parts.append('Last verification {} (verify_patch with check_cve_gone = confident, newer than '
                      "each server's last open scanner report).".format(when))
-    parts.append('Resolved by {} ("{}") with status {} and disposition {}; the investigation\'s '
-                 'findings follow it (inherit_fields).'.format(APP_NAME, RESOLVE_SEARCH, status, disposition))
+    if inherited:
+        parts.append('Resolved by {} ("{}") with status {} and disposition {}; the investigation\'s '
+                     'findings follow it (inherit_fields).'.format(APP_NAME, RESOLVE_SEARCH, status, disposition))
+    else:
+        parts.append('Resolved by {} ("{}") with status {} and disposition {}.'.format(
+            APP_NAME, RESOLVE_SEARCH, status, disposition))
     return ' '.join(parts)[:NOTE_LIMIT]
 
 
@@ -239,9 +245,25 @@ def get_notes(transport, ident):
 
 
 def is_patchbot_note(note):
+    """PatchBot's own note. ES 8.5 keeps the title; ES 8.8 stores an empty title and folds it into the
+    content ("PatchBot: verified fix\\nPatchBot verified the fix for ...")."""
     if not isinstance(note, dict):
         return False
-    return note.get('title') == NOTE_TITLE or str(note.get('content') or '').startswith(NOTE_MARKER)
+    content = str(note.get('content') or '').lstrip()
+    if note.get('title') == NOTE_TITLE or content.startswith(NOTE_MARKER):
+        return True
+    return content.startswith(NOTE_TITLE) and content[len(NOTE_TITLE):].lstrip().startswith(NOTE_MARKER)
+
+
+def included_finding_ids(record):
+    """The finding IDs an investigation record lists (ES 8.8: consolidated_findings.event_id)."""
+    merged = record.get('consolidated_findings') if isinstance(record, dict) else None
+    values = merged.get('event_id') if isinstance(merged, dict) else None
+    ids = []
+    for value in (values if isinstance(values, list) else [values]):
+        if isinstance(value, str) and '@@notable@@' in value and value not in ids:
+            ids.append(value)
+    return ids
 
 
 # ---------------------------------------------------------------------------
@@ -253,10 +275,47 @@ def add_note(transport, ident, content):
                           json_body={'title': NOTE_TITLE, 'content': content})
 
 
+INHERIT_REFUSED = 'MC_0215'   # "The following fields are not allowed to be updated: inherit_fields."
+
+
+def _inherit_refused(code, text):
+    """ES 8.8 (Mission Control 6.8) reads the inherit_fields query parameter as a field to update and
+    refuses the whole request with 400 MC_0215; ES 8.5 (Mission Control 6.5) takes it."""
+    if code != 400:
+        return False
+    data = parse_json(text)
+    if isinstance(data, dict) and data.get('code') == INHERIT_REFUSED:
+        return True
+    message = data.get('message') if isinstance(data, dict) else text
+    return 'inherit_fields' in str(message or '')
+
+
 def set_resolved(transport, ident, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION):
-    return transport.call('POST', INVESTIGATIONS + '/' + quote_id(ident),
-                          query={'inherit_fields': 'true'},
-                          json_body={'status': status, 'disposition': disposition})
+    """(http status, response text, inherited). Sends inherit_fields=true first, so ES 8.5 copies the
+    status and disposition onto the investigation's findings; when Mission Control refuses the parameter
+    (ES 8.8, 400 MC_0215), sends the same update again without it."""
+    path = INVESTIGATIONS + '/' + quote_id(ident)
+    body = {'status': status, 'disposition': disposition}
+    code, text = transport.call('POST', path, query={'inherit_fields': 'true'}, json_body=body)
+    if not _inherit_refused(code, text):
+        return code, text, True
+    code, text = transport.call('POST', path, json_body=body)
+    return code, text, False
+
+
+def resolve_findings(transport, record, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION):
+    """ES 8.8 does not carry an investigation's status onto its findings without inherit_fields, so
+    the same update goes to each included finding (the update route takes a finding ID).
+    Returns (updated, [failure detail, ...])."""
+    updated, failures = 0, []
+    for finding in included_finding_ids(record):
+        code, text = transport.call('POST', INVESTIGATIONS + '/' + quote_id(finding),
+                                    json_body={'status': status, 'disposition': disposition})
+        if code in (200, 201, 202):
+            updated += 1
+        else:
+            failures.append(_error_detail(code, text))
+    return updated, failures
 
 
 def _error_detail(code, text):
@@ -310,13 +369,20 @@ def resolve_row(transport, row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPO
         out.update(resolve_status='dry_run', resolve_detail='would set {} {} to {} ({}) and add the note'.format(
             kind, ident, status, disposition))
         return out
-    code, text = set_resolved(transport, ident, status, disposition)
+    code, text, inherited = set_resolved(transport, ident, status, disposition)
     out['resolve_http'] = str(code)
     if code not in (200, 201, 202):
         out.update(resolve_status='failed', resolve_detail='resolve refused: ' + _error_detail(code, text))
         return out
+    findings_detail = '; findings follow it'
+    if not inherited:
+        content = note_content(row, status, disposition, inherited=False)
+        updated, failures = resolve_findings(transport, record, status, disposition)
+        findings_detail = '; {} included finding(s) set to {}'.format(updated, status)
+        if failures:
+            findings_detail += '; finding update failed: ' + failures[0]
     note_code, note_text = add_note(transport, ident, content)
-    detail = '{} {} set to {} ({}); findings follow it'.format(kind, ident, status, disposition)
+    detail = '{} {} set to {} ({}){}'.format(kind, ident, status, disposition, findings_detail)
     if note_code not in (200, 201):
         detail += '; note failed ({}), the next run adds it'.format(_error_detail(note_code, note_text))
     else:

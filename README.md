@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 2.0.0  
+Version: 2.0.2  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -166,7 +166,7 @@ the hands:
    findings follow, and adds the note "PatchBot: verified fix" naming the
    changes and servers. A host's last reopening is its latest open report, a
    `package_rolled_back` of that CVE on it, or the estate's latest
-   `estate_reset`, so a reset for the next room needs fresh verifications.
+   `estate_reset`, so a reset for the next room needs fresh verifications. On ES 8.8 Mission Control refuses `inherit_fields` (400 MC_0215, "not allowed to be updated"): the command then sends the same update without it and sets each included finding (the record's `consolidated_findings.event_id`) the same way, because ES 8.8 does not carry the status down.
 
 | Piece | Where |
 |---|---|
@@ -251,7 +251,7 @@ python3 -I -m unittest discover -s tools/tests     # conf, SPL, dashboard, resol
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-<version>.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.0.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.2.tgz --included-tags cloud
 ```
 
 `tools/`, its tests and `soar_apps/` are never in the TA package. The
@@ -270,6 +270,24 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 (`mc_incident_types`) by hand if needed.
 
 ## Changelog
+
+### v2.0.2 (2026-11-20)
+
+- FIXED: ES 8.8 stores a note with an empty title and folds the title into the
+  content, so 2.0.1's `| patchbotresolve` did not recognise PatchBot's note on a
+  resolved investigation and added another one every minute. It now recognises
+  both shapes.
+- FIXED: on ES 8.8 an investigation's findings stayed New after the resolve
+  (no `inherit_fields`). In the run that resolves the investigation the command
+  now sets each included finding (the record's `consolidated_findings.event_id`)
+  to the same status and disposition.
+
+### v2.0.1 (2026-11-20)
+
+- FIXED: on ES 8.8 (Mission Control 6.8) `| patchbotresolve` failed with 400
+  MC_0215 ("The following fields are not allowed to be updated:
+  inherit_fields"). It now sends the update again without `inherit_fields` when
+  Mission Control refuses it, and the note no longer claims the findings follow.
 
 ### v2.0.0 (2026-11-19)
 
