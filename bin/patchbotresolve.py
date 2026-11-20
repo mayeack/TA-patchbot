@@ -1,0 +1,145 @@
+# encoding=utf-8
+"""
+patchbotresolve.py - `| patchbotresolve`: mark the ES investigation (and its
+findings) Resolved for every row of the TA's resolve search, with a note
+naming the changes and servers PatchBot verified.
+
+Run by the shipped, disabled search "PatchBot - ES - Resolve Verified
+Investigations", which decides in SPL which rows are ready. Each row needs
+investigation_id or es_finding_id (multivalue allowed; the first safe value is
+used) and may carry estate_owner, cve, servers, change_id, scope_count,
+verified_count and verified_at for the note. bin/patchbot_es.py does the work;
+this file only adapts splunklib to its transport and adds the result fields:
+
+  resolve_status  resolved | already_resolved | reopened | dry_run |
+                  not_found | no_target | failed | skipped_limit
+  resolve_detail  what happened, in one line
+  resolve_target  the investigation or finding ID written to
+  resolve_http    the HTTP status of the last write (or read)
+
+Writes go to splunkd on the search's own session key (searchinfo), through the
+ES public API in the missioncontrol namespace; nothing else is contacted, and
+no event text is read or logged. The command is restricted to admin and
+sc_admin (metadata/default.meta) and the search runs as admin.
+
+Options:
+  set_status=<label>        default Resolved
+  set_disposition=<label>   default True Positive - Suspicious Activity
+  dry_run=<bool>            report what would change, write nothing
+  max_rows=<int>            rows written per run (default 50); the rest are
+                            passed through as skipped_limit
+
+Copyright 2026 Splunk Inc.
+Licensed under Apache License 2.0
+"""
+
+import json
+import logging
+import os
+import re
+import sys
+from logging.handlers import RotatingFileHandler
+from urllib.parse import urlsplit
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'lib'))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from splunklib.searchcommands import dispatch, StreamingCommand, Configuration, Option, validators  # noqa: E402
+import splunklib.binding as binding  # noqa: E402
+
+import patchbot_es as es  # noqa: E402
+
+LOG_NAME = 'patchbotresolve'
+LABEL_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9 ,._()/-]{0,99}$')
+
+
+def _setup_logging():
+    logger = logging.getLogger(LOG_NAME)
+    if logger.handlers:
+        return logger
+    logger.setLevel(logging.INFO)
+    log_dir = os.path.join(os.environ.get('SPLUNK_HOME', '.'), 'var', 'log', 'splunk')
+    try:
+        handler = RotatingFileHandler(os.path.join(log_dir, LOG_NAME + '.log'),
+                                      maxBytes=2 * 1024 * 1024, backupCount=3)
+    except OSError:
+        handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
+    logger.addHandler(handler)
+    return logger
+
+
+# Module level, never self.logger: SearchCommand.logger is a read-only property
+# in splunklib (the TA-gen_ai_cim genaiseedes lesson).
+LOGGER = _setup_logging()
+
+
+class SplunklibTransport(object):
+    """patchbot_es transport over splunklib on the search's session key.
+    call() never raises: an HTTP error comes back as (status, body)."""
+
+    def __init__(self, splunkd_uri, session_key):
+        parts = urlsplit(splunkd_uri)
+        self.context = binding.Context(scheme=parts.scheme, host=parts.hostname, port=parts.port,
+                                       token=session_key, owner='nobody', app=es.APP_NAME)
+
+    @staticmethod
+    def _text(body):
+        if body is None:
+            return ''
+        if hasattr(body, 'read'):
+            body = body.read()
+        return body.decode('utf-8', 'replace') if isinstance(body, bytes) else str(body)
+
+    def call(self, method, path, query=None, json_body=None):
+        query = dict(query or {})
+        query.setdefault('output_mode', 'json')
+        try:
+            if method == 'GET':
+                response = self.context.get(path, **query)
+            else:
+                body = json.dumps(json_body) if json_body is not None else ''
+                response = self.context.post(path, headers=[('Content-Type', 'application/json')],
+                                             body=body, **query)
+            return response.status, self._text(response.body)
+        except binding.HTTPError as exc:
+            return exc.status, self._text(getattr(exc, 'body', ''))
+        except Exception as exc:  # network, TLS: reported on the row, never raised
+            return 0, type(exc).__name__
+
+
+@Configuration(distributed=False)
+class PatchbotResolveCommand(StreamingCommand):
+    set_status = Option(require=False, default=es.DEFAULT_STATUS)
+    set_disposition = Option(require=False, default=es.DEFAULT_DISPOSITION)
+    dry_run = Option(require=False, validate=validators.Boolean(), default=False)
+    max_rows = Option(require=False, validate=validators.Integer(minimum=1, maximum=500), default=50)
+
+    def prepare(self):
+        for name in ('set_status', 'set_disposition'):
+            value = getattr(self, name)
+            if not LABEL_RE.match(str(value or '')):
+                raise ValueError('{} must be a status or disposition label, for example "{}"'.format(
+                    name, es.DEFAULT_STATUS if name == 'set_status' else es.DEFAULT_DISPOSITION))
+
+    def stream(self, records):
+        info = self._metadata.searchinfo
+        transport = SplunklibTransport(info.splunkd_uri, info.session_key)
+        written = 0
+        for record in records:
+            if written >= int(self.max_rows):
+                record.update({'resolve_status': 'skipped_limit', 'resolve_target': '', 'resolve_http': '',
+                               'resolve_detail': 'max_rows ({}) reached this run'.format(self.max_rows)})
+                yield record
+                continue
+            result = es.resolve_row(transport, record, status=self.set_status,
+                                    disposition=self.set_disposition, dry_run=bool(self.dry_run))
+            written += 1
+            LOGGER.info('patchbotresolve status=%s target=%s http=%s dry_run=%s',
+                        result.get('resolve_status'), result.get('resolve_target'),
+                        result.get('resolve_http'), bool(self.dry_run))
+            record.update(result)
+            yield record
+
+
+dispatch(PatchbotResolveCommand, sys.argv, sys.stdin, sys.stdout, __name__)

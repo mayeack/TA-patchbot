@@ -57,3 +57,25 @@ export = system
 [nav]
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system
+
+###############################################################################
+# CUSTOM SEARCH COMMAND (2.0)
+###############################################################################
+
+# | patchbotresolve writes to Enterprise Security (status, disposition and a
+# note on an investigation and its findings) on the caller's session, so only
+# admin and sc_admin may run it. Exported so it also runs from the ES app.
+[commands/patchbotresolve]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
+export = system
+
+###############################################################################
+# SCHEDULED SEARCH OWNERS (2.0)
+###############################################################################
+
+# The resolve search runs | patchbotresolve, which writes through the ES
+# public API on the search's own session. A nobody-owned scheduled search has
+# no user session for that (and no read access to the admin-only command), so
+# the search runs as admin, the TA-gen_ai_cim seeding-search pattern.
+[savedsearches/PatchBot%20-%20ES%20-%20Resolve%20Verified%20Investigations]
+owner = admin

@@ -13,8 +13,12 @@
 #   - Compiled Python and logs (*.pyc, __pycache__, *.log)
 #   - Developer tooling and tests (tools/, tests/, package.sh) and assistant
 #     files (.claude, .cursor, CLAUDE.md)
+#   - The PatchBot SOAR connector (soar_apps/): it installs on Splunk SOAR, not
+#     on Splunk, so it never ships inside the TA. Upload soar_apps/patchbot.tgz
+#     from a git checkout (tools/postdeploy.py does it over the SOAR REST API).
 # docs/ ships: docs/data-contract.md (and its .html rendering) is the field
-# contract the TA implements.
+# contract the TA implements. bin/ (the | patchbotresolve command) and lib/
+# (the Splunk SDK for Python it runs on) ship too.
 #
 # Validate after build:
 #   splunk-appinspect inspect ../TA-patchbot-<version>.tgz --included-tags cloud
@@ -54,8 +58,9 @@ fi
 export COPYFILE_DISABLE=1
 
 # Normalize permissions per AppInspect (Splunk Cloud is Linux): directories
-# 755, files 644. The TA ships no scripts, so nothing is executable; tools/
-# keeps its scripts runnable for development.
+# 755, files 644. bin/*.py run under Splunk's own Python, so none needs an
+# executable bit (AppInspect check_for_bin_files); tools/ keeps its scripts
+# runnable for development.
 find "${WORKSPACE_DIR}/${APP_NAME}" \
     \( -name local -o -name __pycache__ -o -name .git \) -prune -o \
     -type d -exec chmod 755 {} + 2>/dev/null || true
@@ -99,6 +104,8 @@ COPYFILE_DISABLE=1 tar ${TAR_XATTR_FLAG[@]+"${TAR_XATTR_FLAG[@]}"} -czf "${OUTPU
     --exclude='tools/*' \
     --exclude='tests' \
     --exclude='tests/*' \
+    --exclude='soar_apps' \
+    --exclude='soar_apps/*' \
     --exclude='.env' \
     --exclude='.env.*' \
     --exclude='._*' \

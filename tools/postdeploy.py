@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+# encoding=utf-8
+"""
+postdeploy.py - set up an ES Premier Splunk Cloud stack (with its paired SOAR)
+for the Splunk-first Agentic Patch Ops labs, after TA-patchbot 2.0 is
+installed. Dev-only: tools/ is never in the TA package. The runbook is
+tools/es-premier-runbook.md.
+
+  1. index patchbot                      ACS, or the SH index manager
+  2. HEC token patchbot                  ACS, or splunk_httpinput (token to --out)
+  3. patchbot as a default search index  admin, ess_admin, ess_analyst
+  4. SOAR app PatchBot + asset patchbot  SOAR REST (and an opt-in smoke test)
+  5. Exploited Vulnerability Response    KV mc_response_templates, Remediate and
+     Plan + investigation type           Verify tasks bound to the PatchBot app;
+     exploited_vulnerability             the type carries the plan
+  6. enable the detection and the        PatchBot - Active Exploitation of Known
+     resolve search                      Vulnerability - Rule, PatchBot - ES -
+                                         Resolve Verified Investigations
+  7. AI SOC analyst opt-in               the detection, preferred plan set
+  8. Guided Response connector           PatchBot on "Ask for approval"
+  9. verify (read-only)
+
+Every step is idempotent and reports OK, SKIP or FAIL. Run --dry-run first.
+
+Secrets come from the environment only (never argv) and are printed by their
+last 4 characters at most:
+  SPLUNK_ADMIN_PASSWORD (with --username) or SPLUNK_TOKEN   splunkd :8089
+  SPLUNK_ACS_TOKEN                                         steps 1-2 (optional)
+  SOAR_AUTH_TOKEN, or SOAR_PASSWORD with --soar-username   step 4
+  PATCHBOT_ACCESS_KEY, PATCHBOT_AUTOMATION_TOKEN           the SOAR asset
+
+Usage:
+  export SPLUNK_ADMIN_PASSWORD=... SOAR_AUTH_TOKEN=...
+  export PATCHBOT_ACCESS_KEY=... PATCHBOT_AUTOMATION_TOKEN=...
+  python3 tools/postdeploy.py --stack https://prd-shw-0ac567cc25243a.splunkcloud.com \\
+      --soar-url https://prd-shw-d070e3c77d469c.soar.splunkcloud.com \\
+      --patchbot-url https://pseudocoassistant.com --out stack.json --dry-run
+
+  --soar-only   steps 4 only (no splunkd needed)
+  --es-only     steps 5-9 only (binds through the ES pairing proxy when no
+                SOAR credential is given)
+
+splunkd's management port must be reachable from where this runs (on Splunk
+Cloud: the search-api IP allowlist). Where it is not, do steps 1-3 and 5-8 in
+Splunk Web by hand (tools/es-premier-runbook.md) and run --soar-only here.
+
+Copyright 2026 Splunk Inc.
+Licensed under Apache License 2.0
+"""
+
+import argparse
+import json
+import os
+import sys
+import urllib.parse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import postdeploy_steps as steps  # noqa: E402
+
+
+def summary(rep):
+    counts = dict((status, sum(1 for s, _, _ in rep.rows if s == status)) for status in ('OK', 'SKIP', 'FAIL'))
+    print('\n' + '=' * 72)
+    print('SUMMARY: {} ok, {} skipped, {} failed'.format(counts['OK'], counts['SKIP'], counts['FAIL']))
+    for status, step, detail in rep.rows:
+        if status != 'OK':
+            print('  {}: {}{}'.format(status, step, ' - ' + detail if detail else ''))
+    print('=' * 72)
+    return counts['FAIL']
+
+
+def write_out(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as handle:
+        json.dump(data, handle, indent=2)
+    os.chmod(path, 0o600)
+
+
+def parse_args(argv):
+    p = argparse.ArgumentParser(description='Set up an ES Premier stack for the Splunk-first PatchBot labs.')
+    p.add_argument('--stack', help='Splunk Cloud stack URL or host, e.g. https://prd-shw-xxxx.splunkcloud.com')
+    p.add_argument('--mgmt-url', help='splunkd URL (default https://<stack host>:8089)')
+    p.add_argument('--username', default='admin', help='splunkd user for basic auth (default admin)')
+    p.add_argument('--insecure', action='store_true', help='do not verify splunkd TLS')
+    p.add_argument('--skip-acs', action='store_true', help='never use ACS, even with $SPLUNK_ACS_TOKEN')
+    p.add_argument('--skip-index-hec', action='store_true', help='skip steps 1-2')
+    p.add_argument('--soar-url', default=os.environ.get('SOAR_URL'), help='paired SOAR URL ($SOAR_URL)')
+    p.add_argument('--soar-username', default=os.environ.get('SOAR_USERNAME', 'soar_local_admin'))
+    p.add_argument('--soar-smoke-test', action='store_true', help='run test connectivity on a scratch container')
+    p.add_argument('--patchbot-url', default=os.environ.get('PATCHBOT_URL'),
+                   help='PatchBot box URL for the SOAR asset ($PATCHBOT_URL)')
+    p.add_argument('--patchbot-insecure', action='store_true', help='asset verify_ssl = false')
+    p.add_argument('--soar-only', action='store_true', help='step 4 only')
+    p.add_argument('--es-only', action='store_true', help='steps 5-9 only')
+    p.add_argument('--soar-action-ids', default='',
+                   help='SOAR app_action ids for the plan on ES 8.8 when SOAR is reached through the ES pairing '
+                        'proxy, which does not return them: "patch servers=<id>,get change status=<id>"')
+    p.add_argument('--out', help='write the HEC URL and token to this file (mode 0600)')
+    p.add_argument('--dry-run', action='store_true', help='print every write instead of making it')
+    return p.parse_args(argv)
+
+
+def main(argv=None, env=None):
+    args = parse_args(argv if argv is not None else sys.argv[1:])
+    env = os.environ if env is None else env
+    rep = steps.Reporter(echo=print)
+    print('Mode    : {}'.format('DRY RUN' if args.dry_run else 'apply'))
+
+    splunkd = acs = None
+    host = stack = None
+    if not args.soar_only:
+        if not args.stack and not args.mgmt_url:
+            print('ERROR: --stack is required (or pass --soar-only).', file=sys.stderr)
+            return 2
+        host = (urllib.parse.urlsplit(args.stack if '//' in (args.stack or '') else '//' + (args.stack or ''))
+                .hostname or '') if args.stack else urllib.parse.urlsplit(args.mgmt_url).hostname
+        stack = host.split('.')[0]
+        password, token = env.get('SPLUNK_ADMIN_PASSWORD'), env.get('SPLUNK_TOKEN')
+        if not (password or token):
+            print('ERROR: set $SPLUNK_ADMIN_PASSWORD (with --username) or $SPLUNK_TOKEN.', file=sys.stderr)
+            return 2
+        splunkd = steps.Splunkd(args.mgmt_url or 'https://{}:8089'.format(host), username=args.username,
+                                password=None if token else password, token=token, verify=not args.insecure,
+                                dry_run=args.dry_run, echo=print)
+        code, info = splunkd.get_json('/services/server/info')
+        if code != 200:
+            print('ERROR: cannot reach splunkd at {} (HTTP {}). On Splunk Cloud the management port needs the '
+                  'search-api IP allowlist; or use the runbook\'s Splunk Web steps.'.format(splunkd.mgmt, code),
+                  file=sys.stderr)
+            return 2
+        try:
+            print('Splunk  : {} (Splunk {})'.format(splunkd.mgmt, info['entry'][0]['content'].get('version')))
+        except (TypeError, KeyError, IndexError):
+            print('Splunk  : {}'.format(splunkd.mgmt))
+        if env.get('SPLUNK_ACS_TOKEN') and not args.skip_acs:
+            acs = steps.Acs(stack, env['SPLUNK_ACS_TOKEN'], dry_run=args.dry_run, echo=print)
+            print('ACS     : {}'.format(stack))
+
+    soar = None
+    if args.soar_url and (env.get('SOAR_AUTH_TOKEN') or env.get('SOAR_PASSWORD')):
+        soar = steps.SoarDirect(args.soar_url, token=env.get('SOAR_AUTH_TOKEN'), username=args.soar_username,
+                                password=env.get('SOAR_PASSWORD'), dry_run=args.dry_run, echo=print)
+        if not soar.paired():
+            print('ERROR: cannot reach SOAR at {}'.format(soar.base), file=sys.stderr)
+            return 2
+        print('SOAR    : {} (v{})'.format(soar.base, soar.version))
+    elif args.soar_only:
+        print('ERROR: --soar-only needs --soar-url and $SOAR_AUTH_TOKEN (or $SOAR_PASSWORD).', file=sys.stderr)
+        return 2
+    elif splunkd is not None:
+        proxy = steps.SoarViaEsProxy(splunkd)
+        if proxy.paired():
+            soar = proxy
+            print('SOAR    : via the ES pairing proxy (v{}); read-only, no app install'.format(proxy.version))
+    print('-' * 72)
+
+    out = {}
+    if splunkd is not None and not args.es_only:
+        if args.skip_index_hec:
+            rep.skip('1-2. index and HEC token', '--skip-index-hec')
+        else:
+            steps.step_index(splunkd, acs, rep)
+            steps.step_hec(splunkd, acs, rep, out)
+        steps.step_role_indexes(splunkd, rep)
+
+    app = asset = None
+    actions = {}
+    if soar is None:
+        rep.skip('4. SOAR app and asset', 'no SOAR: pass --soar-url with $SOAR_AUTH_TOKEN')
+    else:
+        if not args.es_only and soar.can_write:
+            app = steps.step_soar_app(soar, rep)
+            asset = steps.step_soar_asset(soar, rep, app, args.patchbot_url, env.get('PATCHBOT_ACCESS_KEY'),
+                                          env.get('PATCHBOT_AUTOMATION_TOKEN'), not args.patchbot_insecure)
+            if args.soar_smoke_test:
+                steps.step_soar_smoke(soar, rep, app, asset)
+            else:
+                rep.skip('4. SOAR smoke test', 'pass --soar-smoke-test to run test connectivity')
+        else:
+            app = soar.find_one('app', steps.SOAR_APP_NAME)
+            asset = soar.find_one('asset', steps.SOAR_ASSET_NAME)
+            (rep.ok if app and asset else rep.fail)('4. SOAR app and asset ({})'.format(soar.name), 'app {}, asset {}'.format(
+                (app or {}).get('id', 'missing'), (asset or {}).get('id', 'missing')))
+        if app and app.get('id') is not None:
+            actions = soar.app_actions(app['id'])
+
+    if splunkd is not None and not args.soar_only:
+        template_id = steps.step_plan(splunkd, rep, app, asset, actions,
+                                      action_ids=steps.parse_action_ids(args.soar_action_ids))
+        if template_id:
+            steps.step_investigation_type(splunkd, rep, template_id)
+        steps.step_enable_searches(splunkd, rep)
+        if template_id:
+            steps.step_triage_detection(splunkd, rep, template_id)
+        steps.step_connector_approval(splunkd, rep, app, asset)
+        if not args.dry_run:
+            steps.step_verify(splunkd, rep, app)
+
+    failures = summary(rep)
+    if out.get('hec_token'):
+        hec_url = 'https://http-inputs-{}.splunkcloud.com/services/collector/event'.format(stack)
+        if args.out:
+            write_out(args.out, {'hec_url': hec_url, 'hec_token': out['hec_token'], 'index': steps.INDEX})
+            print('\nPatchBot HEC: {} token {} written to {} (mode 0600).'.format(
+                hec_url, steps.last4(out['hec_token']), args.out))
+        else:
+            print('\nPatchBot HEC: {} token {} (pass --out to write the full token to a 0600 file).'.format(
+                hec_url, steps.last4(out['hec_token'])))
+    return 1 if failures else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

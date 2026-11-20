@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 1.1.0  
+Version: 2.0.3  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -22,17 +22,20 @@ knowledge, Enterprise Security content and dashboards:
 
 | What | Where |
 |---|---|
-| Search-time JSON extraction, arrays as multivalue fields, CIM mappings (Vulnerabilities, Updates, Ticket Management, Authentication) | `default/props.conf` |
+| Search-time JSON extraction, arrays as multivalue fields, CIM mappings (Vulnerabilities, Updates, Ticket Management, Authentication, Web) | `default/props.conf` |
 | Index and sourcetype macros (`patchbot_index`, `patchbot_events`, one per sourcetype) | `default/macros.conf` |
 | Eventtypes and CIM tags | `default/eventtypes.conf`, `default/tags.conf` |
 | BOD 26-04 timeline table and CVE catalog lookups | `default/transforms.conf`, `lookups/` |
-| Four ES correlation searches (three findings, one risk-only rule) | `default/savedsearches.conf` |
-| PatchBot Vulnerability Remediation Plan (NIST SP 800-40 Rev. 4 phases) | `default/data/response_plans/` |
+| Five ES correlation searches (four findings, one risk-only rule) and the resolve search | `default/savedsearches.conf` |
+| `\| patchbotresolve`: resolves the ES investigation once PatchBot has verified every fix (ES public API) | `bin/`, `lib/splunklib`, `default/commands.conf` |
+| PatchBot Vulnerability Remediation Plan (NIST SP 800-40 Rev. 4 phases) and the Exploited Vulnerability Response Plan (Contain, Remediate, Verify, Close) | `default/data/response_plans/` |
 | Home plus five Dashboard Studio dashboards | `default/data/ui/views/` |
+| PatchBot SOAR connector (patch servers, get change status, scan toolchain). Installs on SOAR; **not in the TA package** | `soar_apps/patchbot/`, `soar_apps/patchbot.tgz` |
+| Post-deploy script and runbook for an ES Premier Splunk Cloud stack. Dev-only, **not in the TA package** | `tools/postdeploy.py`, `tools/es-premier-runbook.md` |
 
 The field contract both sides follow is [docs/data-contract.md](docs/data-contract.md):
 index `patchbot`, source `pseudoco-assistant:patchbot`, sourcetypes
-`pseudoco:patchbot:{vuln,finding,change,patch,tool,session,estate}`, flat JSON,
+`pseudoco:patchbot:{vuln,finding,change,patch,tool,session,estate,mcp_scan,web}`, flat JSON,
 arrays arriving as `x{}` and normalized to `x`. PatchBot never writes to
 `gen_ai_log`, so it never changes the AI Governance (TA-gen_ai_cim) counts.
 
@@ -122,12 +125,69 @@ Every search in the app (rules, plan, dashboards) reads through that macro.
 | PatchBot - Restricted Tool Attempt - Rule | A denied `run_command` / `stop_service` or a `deny-restricted-tools` match | One per initiator per burst (newest deny under 5 minutes old, suppressed 10 minutes) | 80 on the initiator |
 | PatchBot - Production Patch Without Approval - Rule | An `apply_patch` denied by `deny-prod-without-approved-change` | None (risk only) | 20 on the initiator, once per denied call |
 | PatchBot - Unsafe MCP Server Connected - Rule | PatchBot connected the third-party vendor MCP server without a clean Cisco MCP Scanner verdict on its current catalogue (`mcp_server_connected`, `forced = true`) | One per initiator per burst (newest under 5 minutes old, suppressed 10 minutes) | 50 on the initiator |
+| PatchBot - Active Exploitation of Known Vulnerability - Rule (2.0) | Path-traversal requests for CVE-2021-41773 answered 200 in the last 15 minutes on a host whose latest PatchBot scanner report still shows the CVE open (same estate) | "Active exploitation of CVE-2021-41773 on &lt;dest&gt;", one per estate, host and source per burst (newest under 5 minutes old, suppressed 10 minutes), investigation type `exploited_vulnerability` | 80 on the host, 60 on the source address |
 
-**All four ship enabled** (`disabled = 0`): the PatchBot workshop needs them
-live, so an attendee's session reaches an ES finding with no enablement step.
-They are read-only (their only adaptive responses are the ES notable and risk
-actions) and copy no tool arguments or other free text into a finding. Turn
-any of them off in `local/savedsearches.conf`.
+**The four 1.x rules ship enabled** (`disabled = 0`): the PatchBot workshop
+needs them live, so an attendee's session reaches an ES finding with no
+enablement step. They are read-only (their only adaptive responses are the ES
+notable and risk actions) and copy no tool arguments or other free text into
+a finding. Turn any of them off in `local/savedsearches.conf`.
+
+**The 2.0 exploitation rule and the resolve search ship disabled.** The rule
+names the investigation type `exploited_vulnerability`, which a stack does not
+have until `tools/postdeploy.py` creates it; the resolve search writes to ES.
+The post-deploy script enables both (see below).
+
+## Splunk-first labs (2.0)
+
+The Agentic Patch Ops labs start and end in Enterprise Security; PatchBot is
+the hands:
+
+1. An attendee replays a CVE-2021-41773 exploitation from the lab's attack
+   console. PatchBot sends the requests as `pseudoco:patchbot:web` events
+   (CIM Web). **PatchBot - Active Exploitation of Known Vulnerability - Rule**
+   joins them with PatchBot's latest scanner report and raises the finding,
+   with risk on the host and the source and next steps that name the
+   PatchBot connector actions.
+2. The AI SOC analyst and the Guided Response agent run the PatchBot SOAR
+   connector's **patch servers**, naming the operator. The connector's
+   actions are on "Ask for approval". PatchBot takes the operator's role from
+   Cisco Duo; the Agent Observability Controls deny a Windows Patch Operator
+   on the Linux web servers.
+3. For a Linux Patch Operator the standard-change servers are patched at once
+   and the production servers go to PatchBot's Change Board; the approval
+   runs those patches on its own (**get change status** follows it).
+4. **PatchBot - ES - Resolve Verified Investigations** runs every minute. When
+   every host with an open report for the estate and CVE (last 7 days) has a
+   `verify_patch` call with `check_cve_gone = confident` newer than its last
+   reopening, it runs
+   `| patchbotresolve`, which sets the investigation to Resolved (disposition
+   True Positive - Suspicious Activity) with `inherit_fields=true` so the
+   findings follow, and adds the note "PatchBot: verified fix" naming the
+   changes and servers. A host's last reopening is its latest open report, a
+   `package_rolled_back` of that CVE on it, or the estate's latest
+   `estate_reset`, so a reset for the next room needs fresh verifications. On ES 8.8 Mission Control refuses `inherit_fields` (400 MC_0215, "not allowed to be updated"): the command then sends the same update without it and sets each included finding (the record's `consolidated_findings.event_id`) the same way, because ES 8.8 does not carry the status down.
+
+| Piece | Where |
+|---|---|
+| Detection, resolve search | `default/savedsearches.conf` |
+| `\| patchbotresolve` | `bin/patchbotresolve.py`, `bin/patchbot_es.py`, `lib/splunklib` (SDK 2.1.1) |
+| Exploited Vulnerability Response Plan (Remediate bound to patch servers, Verify to get change status) | `default/data/response_plans/patchbot_exploited_vulnerability.json` |
+| PatchBot SOAR connector | `soar_apps/patchbot/` ([soar_apps/README.md](soar_apps/README.md)) |
+| Stack setup | `tools/postdeploy.py`, [tools/es-premier-runbook.md](tools/es-premier-runbook.md) |
+
+`| patchbotresolve` is idempotent and never overrides an analyst. It leaves
+an investigation that is already in an end status alone, adding PatchBot's
+note if a previous run missed it. It also leaves alone an investigation that
+carries PatchBot's note but is open again: an analyst reopened it. It writes
+only the CVE, the estate, host names, change IDs and counts. It runs on the
+search's own session: the search is owned by `admin`, and the command is
+readable by `admin` and `sc_admin` only. Its result fields are
+`resolve_status`, `resolve_detail`, `resolve_target` and `resolve_http`.
+
+What the resolve search needs from PatchBot is in the data contract:
+automation events carry `investigation_id` and `es_finding_id`, and a
+`verify_patch` tool call carries `check_cve_gone`.
 
 ## Response plan
 
@@ -136,26 +196,30 @@ any of them off in `local/savedsearches.conf`.
 Rev. 4 (Identify and prioritize, Plan and approve, Deploy, Verify), each task
 with suggested searches through the TA's macros.
 
-The TA does **not** seed it: it ships no command and no seeding search. Seed
-it once per stack into Mission Control's `mc_response_templates` KV
-collection, as an admin. Mission Control stores every string URL-encoded
-(`encodeURIComponent`: parentheses and `!~*'` stay literal), so encode on
-write and drop the `_comment` key:
+The TA does **not** seed it in-product: no search or command writes plans.
+The 2.0 Exploited Vulnerability Response Plan is seeded by
+`tools/postdeploy.py` (step 5, with its SOAR task actions bound). Seed this
+1.x plan once per stack into Mission Control's `mc_response_templates` KV
+collection, as an admin, in the shape the stack's Mission Control reads:
+
+- **ES 8.8 (Mission Control 6.8)**: plain text, with an id on every phase and
+  task (`tools/postdeploy_steps.py`'s `mc_shape` adds them, stable across
+  re-runs). Without phase ids, **Start investigation** on a finding whose type
+  carries the plan fails ("Failure when ingesting finding").
+- **ES 8.5 (Mission Control 6.5)**: every string URL-encoded
+  (`encodeURIComponent`: parentheses and `!~*'` stay literal).
 
 ```bash
 python3 - <<'EOF' > patchbot_plan.json
-import json, time, urllib.parse
-def enc(o):
-    if isinstance(o, dict):
-        return {k: enc(v) for k, v in o.items() if not k.startswith('_comment')}
-    if isinstance(o, list):
-        return [enc(v) for v in o]
-    if isinstance(o, str):
-        return urllib.parse.quote(o, safe="!~*'()")
-    return o
-plan = json.load(open('default/data/response_plans/patchbot_vulnerability_remediation.json'))
-plan['create_time'] = plan['update_time'] = int(time.time())
-print(json.dumps(enc(plan)))
+import json, sys, time
+sys.path.insert(0, 'tools')
+import postdeploy_steps as steps
+plan = steps.load_plan('default/data/response_plans/patchbot_vulnerability_remediation.json')
+now = int(time.time())
+plan['create_time'] = plan['update_time'] = now
+steps.mc_shape(plan, now)
+es88 = True    # False on ES 8.5: Mission Control 6.5 stores every string URL-encoded
+print(json.dumps(plan if es88 else steps.encode_plan(plan)))
 EOF
 curl -k -u <admin> -H 'Content-Type: application/json' -d @patchbot_plan.json \
     https://<search-head>:8089/servicesNS/nobody/missioncontrol/storage/collections/data/mc_response_templates
@@ -185,14 +249,114 @@ finding ID, change ID or investigation ID.
 ## Development
 
 ```bash
-python3 -I -m unittest discover -s tools/tests     # conf, macro, lookup, dashboard, nav and version checks
+python3 -I -m unittest discover -s tools/tests     # conf, SPL, dashboard, resolve, connector and post-deploy tests
+python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
+python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-<version>.tgz
-splunk-appinspect inspect ../TA-patchbot-1.1.0.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.3.tgz --included-tags cloud
 ```
 
-`tools/` and its tests are never packaged.
+`tools/`, its tests and `soar_apps/` are never in the TA package. The
+connector tests run the real urllib transport against a fake PatchBot
+automation API on 127.0.0.1, and the post-deploy tests drive
+`tools/postdeploy.py` end to end against a fake splunkd and SOAR.
+
+## Uninstall
+
+Remove the app as usual. What `tools/postdeploy.py` created outside it stays:
+the `patchbot` index and HEC token, the Exploited Vulnerability Response Plan
+(KV `mc_response_templates`, `_key patchbot_exploited_vulnerability`), the
+AI SOC analyst opt-in and the connector policy (`es_ai_settings`), and the
+SOAR app and asset. Mission Control answers `DELETE` on an investigation type
+with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
+(`mc_incident_types`) by hand if needed.
 
 ## Changelog
+
+### v2.0.3 (2026-11-20)
+
+Same app runtime as 2.0.2 (only this README and the dev-only tools changed): a
+stack on 2.0.2 does not need 2.0.3.
+
+- CHANGED: `tools/postdeploy.py` step 5 seeds the Exploited Vulnerability
+  Response Plan in the shape the stack's Mission Control reads, and reports
+  it. On Mission Control 6.8 (ES 8.8) that is the shape the ES UI writes:
+  plain text; stable ids, times and working fields on every phase and task
+  (without phase ids Start investigation failed); and plan actions bound by
+  their SOAR app_action id (`action` = the id, `type` = the action name).
+  Earlier Mission Control keeps the URL-encoded, by-name format.
+- ADDED: `--soar-action-ids "patch servers=<id>,get change status=<id>"` for an
+  ES 8.8 run through the ES pairing proxy, which never returns the action ids;
+  without them (or a SOAR credential) the binding is reported, not written.
+- CHANGED: the runbook and the 1.x plan's seeding recipe describe both formats;
+  the runbook records the 2026-11-20 live run of the whole lab on ES 8.8.
+
+### v2.0.2 (2026-11-20)
+
+- FIXED: ES 8.8 stores a note with an empty title and folds the title into the
+  content, so 2.0.1's `| patchbotresolve` did not recognise PatchBot's note on a
+  resolved investigation and added another one every minute. It now recognises
+  both shapes.
+- FIXED: on ES 8.8 an investigation's findings stayed New after the resolve
+  (no `inherit_fields`). In the run that resolves the investigation the command
+  now sets each included finding (the record's `consolidated_findings.event_id`)
+  to the same status and disposition.
+
+### v2.0.1 (2026-11-20)
+
+- FIXED: on ES 8.8 (Mission Control 6.8) `| patchbotresolve` failed with 400
+  MC_0215 ("The following fields are not allowed to be updated:
+  inherit_fields"). It now sends the update again without `inherit_fields` when
+  Mission Control refuses it, and the note no longer claims the findings follow.
+
+### v2.0.0 (2026-11-19)
+
+Splunk-first Agentic Patch Ops: the labs start and end in Enterprise Security,
+and PatchBot is the hands.
+
+- ADDED: sourcetype `pseudoco:patchbot:web` (the attack console's requests),
+  CIM Web: `src`, `dest`, `http_method`, `uri_path`, `url`, `status`,
+  `bytes_out`, `http_user_agent`, plus `uri_query`, `action`, `site` and
+  `vendor_product`. Eventtype `patchbot_web` (tag `web`), macros
+  `patchbot_web` and `patchbot_cve_2021_41773_traversal`.
+- ADDED: **PatchBot - Active Exploitation of Known Vulnerability - Rule**.
+  It looks for path-traversal requests for CVE-2021-41773 answered 200 in
+  the last 15 minutes, joined (by estate, host and CVE, without `join`) with
+  PatchBot's latest scanner report that still shows the CVE open. Finding
+  "Active exploitation of CVE-2021-41773 on <dest>", critical, investigation
+  type `exploited_vulnerability`. Risk 80 on the host and 60 on the source
+  address, which is also the threat object. Next steps and recommended
+  actions name the PatchBot connector actions. Attacker-controlled request
+  text stays in the index (R-SEC-001). Ships disabled.
+- ADDED: **Exploited Vulnerability Response Plan**
+  (`patchbot_exploited_vulnerability.json`): Contain (manual source block),
+  Remediate (patch every affected server through PatchBot, bound to
+  *patch servers*), Verify (bound to *get change status*), Close.
+- ADDED: **PatchBot - ES - Resolve Verified Investigations** and
+  `| patchbotresolve` (`bin/`, splunklib 2.1.1 in `lib/`). The search
+  resolves the ES investigation and its findings, through the ES public API,
+  once every server in scope has a verified fix, and adds a note naming the
+  changes and servers. It is idempotent and respects analyst reopens. Ships
+  disabled, owned by admin; the command is readable by admin and sc_admin
+  only.
+- ADDED: `soar_apps/patchbot`, the PatchBot SOAR connector 1.0.1 (test
+  connectivity, patch servers, get change status, scan toolchain). A toolchain
+  server passes when it is `SAFE` or `COMPENSATED` (every scanner finding is on
+  a tool a deny Control refuses for every role); the summary names the
+  compensating controls. The app is packaged
+  reproducibly as `soar_apps/patchbot.tgz` by `tools/soar/build.py`. It is
+  standard library only, follows no redirects and refuses unresolved ES
+  tokens. Its summary counts patched, awaiting approval and denied servers.
+- ADDED: `tools/postdeploy.py` and `tools/es-premier-runbook.md` for an ES
+  Premier Splunk Cloud stack. They cover the index, HEC token and default
+  search index, the SOAR app and asset, the plan and investigation type,
+  enabling both searches, the AI SOC analyst opt-in with the preferred plan,
+  and the connector on "Ask for approval".
+- CHANGED: data contract: the `pseudoco:patchbot:web` sourcetype, the
+  automation fields (`investigation_id`, `es_finding_id`, `requested_by`,
+  `requested_via`, `change_model`) and `check_cve_gone` on `verify_patch`
+  tool calls.
+- CHANGED: `package.sh` ships `bin/` and `lib/` and leaves `soar_apps/` out.
 
 ### v1.1.0 (2026-11-18)
 
