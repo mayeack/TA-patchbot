@@ -71,10 +71,21 @@ SOAR_ASSET_NAME = 'patchbot'
 SOAR_ACTIONS = ('test connectivity', 'patch servers', 'get change status', 'scan toolchain')
 TRIAGE_KEY = '{}+{}'.format(DETECTION, APP_NAME)
 URI_SAFE = "!~*'()"        # encodeURIComponent leaves these literal (Mission Control plan encoding)
-# Mission Control 6.8 (ES 8.8) stores plan text plainly and binds a plan action by its SOAR app_action
-# id; older Mission Control (ES 8.5, 6.5.1) stores every string URL-encoded and binds by action name.
-MC_PLAIN_FROM = (6, 8)
-PLAN_ES88, PLAN_LEGACY = 'es88', 'legacy'
+# The response plan's shape by Mission Control version (step 5 reports the one it wrote):
+#   6.8 and later (ES 8.8): plain text; a plan action is bound by its SOAR app_action id.
+#   6.6 and 6.7 (ES 8.6): plain text; actions bound by name. Mission Control 6.6.1 shows URL-encoded
+#     plan text undecoded (%3A, %2C, %3B, %3D, every %20), so plain text starts here. Binding by name
+#     is carried over from 6.5 and has not been run live on 6.6.
+#   older (ES 8.5, the 6.5.1 source): every string URL-encoded; actions bound by name.
+MC_PLAIN_FROM = (6, 6)
+MC_ACTION_ID_FROM = (6, 8)
+PLAN_ES88, PLAN_ES86, PLAN_LEGACY = 'es88', 'es86', 'legacy'
+PLAN_FORMATS = {
+    PLAN_ES88: 'plain text, actions by SOAR id',
+    PLAN_ES86: 'plain text, actions by name',
+    PLAN_LEGACY: 'URL-encoded, actions by name',
+}
+ESCAPE = re.compile(r'%[0-9A-Fa-f]{2}')
 
 
 def last4(secret):
@@ -639,9 +650,22 @@ def mc_version(splunkd):
 
 
 def plan_format(version):
-    """es88 (plain text, actions by SOAR id) from Mission Control 6.8; legacy otherwise, an unreadable
-    version included, which is what the TA wrote before ES 8.8."""
-    return PLAN_ES88 if version and tuple(version[:2]) >= MC_PLAIN_FROM else PLAN_LEGACY
+    """es88 (plain text, actions by SOAR id) from Mission Control 6.8; es86 (plain text, actions by name)
+    on 6.6 and 6.7; legacy (URL-encoded, actions by name) before 6.6 and when the version cannot be
+    read, which is what the TA wrote before ES 8.8."""
+    mc = tuple(version[:2]) if version else None
+    if mc and mc >= MC_ACTION_ID_FROM:
+        return PLAN_ES88
+    if mc and mc >= MC_PLAIN_FROM:
+        return PLAN_ES86
+    return PLAN_LEGACY
+
+
+def names_encoded(plan):
+    """True when a plan's phase or task names hold %XX escapes, as in a plan an older TA wrote
+    URL-encoded. Names only: a plain plan's suggested searches may hold SPL like "%ab"."""
+    return any(ESCAPE.search(str(phase.get('name') or '')) or ESCAPE.search(str(task.get('name') or ''))
+               for phase, task in iter_tasks(plan))
 
 
 def parse_action_ids(text):
@@ -687,8 +711,8 @@ def mc_shape(plan, now):
 def bind_actions(plan, app, asset, actions, rep, label, fmt=PLAN_LEGACY, action_ids=None):
     """suggestions.soar_binding[] -> Mission Control Action records in
     suggestions.actions[]; soar_binding is always stripped. Returns (bound, dropped).
-    legacy (Mission Control 6.5): action = the action name, type = the action type, as the missioncontrol
-    Action model takes it. es88 (Mission Control 6.8), as the ES UI writes it: action = the SOAR
+    legacy and es86 (Mission Control 6.5 to 6.7): action = the action name, type = the action type, as the
+    missioncontrol Action model takes it. es88 (Mission Control 6.8), as the ES UI writes it: action = the SOAR
     app_action id (from SOAR's app_action records, or action_ids), type = the action name, name
     "<action> - <app>", last_job_id 0. An es88 binding with no id is left out and reported."""
     bound = dropped = 0
@@ -730,10 +754,12 @@ def bind_actions(plan, app, asset, actions, rep, label, fmt=PLAN_LEGACY, action_
 
 def preserve_live_actions(plan, live, fmt=PLAN_LEGACY):
     """Keep actions/playbooks an analyst attached in the ES UI on any task the
-    seed leaves without them (matched on phase and task name)."""
+    seed leaves without them (matched on phase and task name). A live plan an
+    older TA wrote URL-encoded is decoded first, so its names match and the
+    actions it keeps are written in plain text."""
     if not isinstance(live, dict):
         return 0
-    readable = decode_plan(live) if fmt == PLAN_LEGACY else live
+    readable = decode_plan(live) if fmt == PLAN_LEGACY or names_encoded(live) else live
     existing = dict(((p.get('name'), t.get('name')), t.get('suggestions') or {})
                     for p, t in iter_tasks(readable))
     kept = 0
@@ -773,8 +799,7 @@ def step_plan(splunkd, rep, app=None, asset=None, actions=None, label='5. respon
     record = encode_plan(plan) if fmt == PLAN_LEGACY else json.loads(json.dumps(plan))
     record['_key'] = plan['_key']
     rep.ok(label + ' format', '{} (Mission Control {})'.format(
-        'plain text, actions by SOAR id' if fmt == PLAN_ES88 else 'URL-encoded, actions by name',
-        '.'.join(str(n) for n in version) if version else 'version unknown'))
+        PLAN_FORMATS[fmt], '.'.join(str(n) for n in version) if version else 'version unknown'))
     code, text = splunkd.call(kv_path('mc_response_templates', plan['_key']), 'POST', json_body=record)
     how = 'updated'
     if code not in (200, 201):

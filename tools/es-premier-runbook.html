@@ -187,7 +187,14 @@ afterwards. It never runs patch servers.</p>
     is bound by its SOAR app_action id: <code>action</code> = the id, <code>type</code> = the action name, <code>name</code> =
     <code>patch servers - PatchBot</code>. Without phase ids <strong>Start investigation</strong> fails ("Failure when
     ingesting finding"); with encoded text ES shows <code>%3A</code> and <code>%20</code>.</li>
+<li><strong>Mission Control 6.6 and 6.7 (ES 8.6)</strong>: plain text with the same ids, times and working
+    fields; actions bound by name. Mission Control 6.6.1 (ES 8.6.1, 2026-11-23) showed the
+    URL-encoded plan undecoded: task descriptions kept <code>%3A</code>, <code>%2C</code>, <code>%3B</code> and <code>%3D</code>, and every
+    suggestion name kept its <code>%20</code>. Binding by name is carried over from 6.5 and has not been run
+    live on 6.6.</li>
 <li><strong>Earlier Mission Control (ES 8.5)</strong>: every string URL-encoded, actions bound by name.</li>
+<li>A live plan an older TA wrote URL-encoded is decoded before a plain-text reseed, so the
+    actions an analyst attached still match their tasks.</li>
 <li><code>soar_binding</code> becomes real <code>suggestions.actions[]</code>: Remediate gets <strong>patch servers</strong>, Verify
     gets <strong>get change status</strong>, each with the tenant's app and asset IDs. Actions an analyst
     attached in the ES UI survive a re-run.</li>
