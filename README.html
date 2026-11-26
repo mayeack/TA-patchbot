@@ -54,7 +54,7 @@ th { background: var(--thead); font-weight: 620; }
 <main>
 <h1 id="ta-patchbot">TA-patchbot</h1>
 <p><strong>Splunk Technology Add-on for PseudoCo Assistant's PatchBot</strong></p>
-<p>Version: 2.0.3<br />
+<p>Version: 2.0.4<br />
 Author: Splunk AI Governance Team<br />
 License: Apache 2.0</p>
 <hr />
@@ -329,6 +329,8 @@ collection, as an admin, in the shape the stack's Mission Control reads:</p>
   task (<code>tools/postdeploy_steps.py</code>'s <code>mc_shape</code> adds them, stable across
   re-runs). Without phase ids, <strong>Start investigation</strong> on a finding whose type
   carries the plan fails ("Failure when ingesting finding").</li>
+<li><strong>ES 8.6 (Mission Control 6.6)</strong>: plain text too, with the same ids. Mission
+  Control 6.6.1 shows URL-encoded plan text undecoded (<code>%3A</code>, <code>%20</code>).</li>
 <li><strong>ES 8.5 (Mission Control 6.5)</strong>: every string URL-encoded
   (<code>encodeURIComponent</code>: parentheses and <code>!~*'</code> stay literal).</li>
 </ul>
@@ -340,8 +342,8 @@ plan = steps.load_plan('default/data/response_plans/patchbot_vulnerability_remed
 now = int(time.time())
 plan['create_time'] = plan['update_time'] = now
 steps.mc_shape(plan, now)
-es88 = True    # False on ES 8.5: Mission Control 6.5 stores every string URL-encoded
-print(json.dumps(plan if es88 else steps.encode_plan(plan)))
+encoded = False    # True on ES 8.5: Mission Control 6.5 stores every string URL-encoded
+print(json.dumps(steps.encode_plan(plan) if encoded else plan))
 EOF
 curl -k -u &lt;admin&gt; -H 'Content-Type: application/json' -d @patchbot_plan.json \
     https://&lt;search-head&gt;:8089/servicesNS/nobody/missioncontrol/storage/collections/data/mc_response_templates
@@ -394,7 +396,7 @@ finding ID, change ID or investigation ID.</p>
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-&lt;version&gt;.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.3.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.4.tgz --included-tags cloud
 </code></pre>
 <p><code>tools/</code>, its tests and <code>soar_apps/</code> are never in the TA package. The
 connector tests run the real urllib transport against a fake PatchBot
@@ -409,6 +411,23 @@ SOAR app and asset. Mission Control answers <code>DELETE</code> on an investigat
 with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV record
 (<code>mc_incident_types</code>) by hand if needed.</p>
 <h2 id="changelog">Changelog</h2>
+<h3 id="v204-2026-11-24">v2.0.4 (2026-11-24)</h3>
+<p>Same app runtime as 2.0.3 (only this README, the runbook and the dev-only tools
+changed): a stack on 2.0.3 does not need 2.0.4.</p>
+<ul>
+<li>FIXED: on Mission Control 6.6 and 6.7, <code>tools/postdeploy.py</code> step 5 wrote
+  the Exploited Vulnerability Response Plan URL-encoded, and Mission Control
+  6.6.1 (ES 8.6.1, 2026-11-23) showed that text undecoded: task
+  descriptions kept <code>%3A</code>, <code>%2C</code>, <code>%3B</code> and <code>%3D</code>, and every suggestion name
+  kept its <code>%20</code>. Plain text now starts at Mission Control 6.6, and the step
+  reports "plain text, actions by name". Actions stay bound by name below 6.8;
+  that binding has not been run live on 6.6.</li>
+<li>FIXED: reseeding a stack whose live plan an older TA wrote URL-encoded
+  decodes the live plan first, so analyst-attached actions and playbooks still
+  match their tasks and are carried over in plain text.</li>
+<li>CHANGED: the runbook (R2) and the 1.x plan's seeding recipe describe the
+  three formats.</li>
+</ul>
 <h3 id="v203-2026-11-20">v2.0.3 (2026-11-20)</h3>
 <p>Same app runtime as 2.0.2 (only this README and the dev-only tools changed): a
 stack on 2.0.2 does not need 2.0.3.</p>

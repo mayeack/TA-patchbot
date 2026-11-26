@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 2.0.3  
+Version: 2.0.4  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -206,6 +206,8 @@ collection, as an admin, in the shape the stack's Mission Control reads:
   task (`tools/postdeploy_steps.py`'s `mc_shape` adds them, stable across
   re-runs). Without phase ids, **Start investigation** on a finding whose type
   carries the plan fails ("Failure when ingesting finding").
+- **ES 8.6 (Mission Control 6.6)**: plain text too, with the same ids. Mission
+  Control 6.6.1 shows URL-encoded plan text undecoded (`%3A`, `%20`).
 - **ES 8.5 (Mission Control 6.5)**: every string URL-encoded
   (`encodeURIComponent`: parentheses and `!~*'` stay literal).
 
@@ -218,8 +220,8 @@ plan = steps.load_plan('default/data/response_plans/patchbot_vulnerability_remed
 now = int(time.time())
 plan['create_time'] = plan['update_time'] = now
 steps.mc_shape(plan, now)
-es88 = True    # False on ES 8.5: Mission Control 6.5 stores every string URL-encoded
-print(json.dumps(plan if es88 else steps.encode_plan(plan)))
+encoded = False    # True on ES 8.5: Mission Control 6.5 stores every string URL-encoded
+print(json.dumps(steps.encode_plan(plan) if encoded else plan))
 EOF
 curl -k -u <admin> -H 'Content-Type: application/json' -d @patchbot_plan.json \
     https://<search-head>:8089/servicesNS/nobody/missioncontrol/storage/collections/data/mc_response_templates
@@ -253,7 +255,7 @@ python3 -I -m unittest discover -s tools/tests     # conf, SPL, dashboard, resol
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-<version>.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.3.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.4.tgz --included-tags cloud
 ```
 
 `tools/`, its tests and `soar_apps/` are never in the TA package. The
@@ -272,6 +274,24 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 (`mc_incident_types`) by hand if needed.
 
 ## Changelog
+
+### v2.0.4 (2026-11-24)
+
+Same app runtime as 2.0.3 (only this README, the runbook and the dev-only tools
+changed): a stack on 2.0.3 does not need 2.0.4.
+
+- FIXED: on Mission Control 6.6 and 6.7, `tools/postdeploy.py` step 5 wrote
+  the Exploited Vulnerability Response Plan URL-encoded, and Mission Control
+  6.6.1 (ES 8.6.1, 2026-11-23) showed that text undecoded: task
+  descriptions kept `%3A`, `%2C`, `%3B` and `%3D`, and every suggestion name
+  kept its `%20`. Plain text now starts at Mission Control 6.6, and the step
+  reports "plain text, actions by name". Actions stay bound by name below 6.8;
+  that binding has not been run live on 6.6.
+- FIXED: reseeding a stack whose live plan an older TA wrote URL-encoded
+  decodes the live plan first, so analyst-attached actions and playbooks still
+  match their tasks and are carried over in plain text.
+- CHANGED: the runbook (R2) and the 1.x plan's seeding recipe describe the
+  three formats.
 
 ### v2.0.3 (2026-11-20)
 

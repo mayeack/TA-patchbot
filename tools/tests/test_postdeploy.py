@@ -37,6 +37,15 @@ def entry(content):
     return json.dumps({'entry': [{'name': 'x', 'content': content}]})
 
 
+def without_times(obj):
+    """A plan with every create_time and update_time dropped: two seeding runs differ only there."""
+    if isinstance(obj, dict):
+        return dict((k, without_times(v)) for k, v in obj.items() if k not in ('create_time', 'update_time'))
+    if isinstance(obj, list):
+        return [without_times(v) for v in obj]
+    return obj
+
+
 class FakeStack(object):
     """splunkd (:8089) and SOAR behind one http_request double."""
 
@@ -324,11 +333,56 @@ class PostdeployTests(unittest.TestCase):
         self.assertEqual((remediate['action'], remediate['type'], remediate['app_id'], remediate['asset']),
                          ('2794', 'patch servers', 301, 41))
 
+    def test_es86_plan_is_plain_text_with_actions_by_name(self):
+        """ES 8.6.1 (Mission Control 6.6.1, stg-shw-624c43e19acd01, 2026-11-23) shows URL-encoded plan text
+        undecoded (%3A, %2C, %3B, %3D, every %20), so from Mission Control 6.6 the plan is plain text.
+        Actions stay bound by name, as before 6.8. The plan is the legacy plan decoded: what the capture's
+        plan_plain.py made of the 2.0.3 plan by hand on that stack."""
+        es86, legacy = FakeStack(mc_version='6.6.1'), FakeStack(mc_version='6.5.1')
+        code, output = run_main(es86, *ARGS)
+        self.assertIn('format - plain text, actions by name (Mission Control 6.6.1)', output)
+        code, legacy_output = run_main(legacy, *ARGS)
+        self.assertIn('format - URL-encoded, actions by name (Mission Control 6.5.1)', legacy_output)
+        plan = es86.kv[PLAN_KEY]
+        self.assertNotRegex(json.dumps(plan), r'%[0-9A-Fa-f]{2}', 'no string is URL-encoded')
+        self.assertEqual(plan['phases'][0]['tasks'][0]['name'], 'Confirm the exploitation and its scope')
+        remediate = plan['phases'][1]['tasks'][0]['suggestions']['actions'][0]
+        self.assertEqual({k: remediate[k] for k in ('action', 'type', 'name', 'app_id', 'asset', 'last_job_id')},
+                         {'action': 'patch servers', 'type': 'correct', 'name': 'Patch servers (PatchBot)',
+                          'app_id': 301, 'asset': 41, 'last_job_id': None})
+        self.assertEqual(plan['phases'][2]['tasks'][0]['suggestions']['actions'][0]['action'], 'get change status')
+        self.assertTrue(all(p['id'] for p in plan['phases']) and all(t['id'] for _, t in steps.iter_tasks(plan)))
+        self.assertEqual(without_times(plan), without_times(steps.decode_plan(legacy.kv[PLAN_KEY])))
+
+    def test_an_encoded_live_plan_is_decoded_when_reseeded_in_plain_text(self):
+        """TA 2.0.3 seeded Mission Control 6.6 with the URL-encoded plan. Reseeding that stack in plain text
+        decodes the live plan first, so the actions and playbooks on it still match their tasks and are
+        written in plain text, never with their %20s."""
+        fake = FakeStack()                                # what 2.0.3 wrote on 6.6: the legacy plan
+        run_main(fake, *ARGS)
+        live = fake.kv[PLAN_KEY]
+        live['phases'][0]['tasks'][1]['suggestions']['playbooks'] = [steps.encode_plan(
+            {'name': 'Block the source address', 'playbook': 'local/block source ip', 'scm': 'local'})]
+        bound = steps.decode_plan(live)['phases'][1]['tasks'][0]['suggestions']['actions']
+        fake.mc_version = '6.6.1'
+        code, output = run_main(fake, '--stack', ARGS[1], '--es-only')
+        self.assertIn('format - plain text, actions by name (Mission Control 6.6.1)', output)
+        plan = fake.kv[PLAN_KEY]
+        self.assertNotRegex(json.dumps(plan), r'%[0-9A-Fa-f]{2}')
+        self.assertEqual(plan['phases'][1]['tasks'][0]['suggestions']['actions'], bound)
+        self.assertEqual(plan['phases'][0]['tasks'][1]['suggestions']['playbooks'][0]['playbook'],
+                         'local/block source ip')
+
     def test_plan_format_and_action_id_parsing(self):
         self.assertEqual(steps.plan_format((6, 8, 0)), steps.PLAN_ES88)
         self.assertEqual(steps.plan_format((7, 0)), steps.PLAN_ES88)
+        self.assertEqual(steps.plan_format((6, 7, 2)), steps.PLAN_ES86)
+        self.assertEqual(steps.plan_format((6, 6, 1)), steps.PLAN_ES86)
+        self.assertEqual(steps.plan_format((6, 6)), steps.PLAN_ES86)
         self.assertEqual(steps.plan_format((6, 5, 1)), steps.PLAN_LEGACY)
         self.assertEqual(steps.plan_format(None), steps.PLAN_LEGACY)
+        self.assertFalse(steps.names_encoded(steps.load_plan()))
+        self.assertTrue(steps.names_encoded(steps.encode_plan(steps.load_plan())))
         self.assertEqual(steps.parse_action_ids('patch servers=2794,get change status = 2795,bad,x=y'),
                          {'patch servers': '2794', 'get change status': '2795'})
 
