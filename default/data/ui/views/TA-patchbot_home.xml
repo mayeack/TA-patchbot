@@ -173,7 +173,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## 02 Initiators and Roles\nWho started PatchBot, with which role and sign-in (Duo or role map), their Duo groups and denied calls  \n[Open Initiators and Roles](/app/TA-patchbot/patchbot_initiators_roles)"
+                "markdown": "## 02 Initiators and Roles\nWho started PatchBot, with which role and sign-in (Duo, Duo directory or role map), their Duo groups and denied calls  \n[Open Initiators and Roles](/app/TA-patchbot/patchbot_initiators_roles)"
             }
         },
         "viz_count_02": {

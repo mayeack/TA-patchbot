@@ -169,7 +169,7 @@ CVE-2021-41773 exploitation from one external address; the TA's exploitation rul
 |---|---|
 | `initiator`, `initiator_role` | `dana.lee`, `linux_patch_operator` |
 | `duo_groups` | array |
-| `auth_method` | `duo`, `role_map` |
+| `auth_method` | `duo` (Duo sign-in), `duo_directory` (a Splunk SOAR run for a named person: role from Duo's directory, nobody signs in), `role_map` |
 | `identity_session_ref` | the identity session's public reference (never the cookie) |
 | `model` | `mistral-nemo:12b` |
 
