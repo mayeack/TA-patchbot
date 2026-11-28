@@ -1,10 +1,10 @@
 <dashboard version="2" theme="dark">
     <label>Initiators and Roles</label>
-    <description>Who started PatchBot and how: sessions by initiator, role and sign-in method (Duo or role map), Duo groups, the initiators PatchBot was denied tool calls for, and every session</description>
+    <description>Who started PatchBot and how: sessions by initiator, role and sign-in method (Duo, Duo directory or role map), Duo groups, the initiators PatchBot was denied tool calls for, and every session</description>
     <definition><![CDATA[
 {
     "title": "Initiators and Roles",
-    "description": "Who started PatchBot and how: sessions by initiator, role and sign-in method (Duo or role map), Duo groups, the initiators PatchBot was denied tool calls for, and every session",
+    "description": "Who started PatchBot and how: sessions by initiator, role and sign-in method (Duo, Duo directory or role map), Duo groups, the initiators PatchBot was denied tool calls for, and every session",
     "dataSources": {
         "ds_sessions": {
             "type": "ds.search",
@@ -35,6 +35,14 @@
             "options": {
                 "extend": "ds_sessions",
                 "query": "| where event_type==\"session_started\" AND auth_method==\"duo\"\n| stats count as v"
+            }
+        },
+        "ds_kpi_duo_directory": {
+            "type": "ds.chain",
+            "name": "Duo-directory sessions (Splunk SOAR)",
+            "options": {
+                "extend": "ds_sessions",
+                "query": "| where event_type==\"session_started\" AND auth_method==\"duo_directory\"\n| stats count as v"
             }
         },
         "ds_kpi_rolemap": {
@@ -98,7 +106,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## Initiators and Roles\nPatchBot acts for the person who started the session (the initiator) with that person's role. On a box with Cisco Duo the initiator is Duo-verified (auth_method duo) and carries their Duo groups; without Duo PatchBot falls back to its role map (role_map). The Agent Observability Controls judge every tool call against that role."
+                "markdown": "## Initiators and Roles\nPatchBot acts for the person who started the session (the initiator) with that person's role. On a box with Cisco Duo the initiator is Duo-verified (auth_method duo) and carries their Duo groups, and a Splunk SOAR run takes the named person's role from Duo's directory (duo_directory); without Duo PatchBot falls back to its role map (role_map). The Agent Observability Controls judge every tool call against that role."
             }
         },
         "viz_kpi_started": {
@@ -138,6 +146,20 @@
                 "backgroundColor": "#31373E",
                 "majorColor": "#FFFFFF",
                 "underLabel": "Duo-verified sessions",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            }
+        },
+        "viz_kpi_duo_directory": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_duo_directory"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "#FFFFFF",
+                "underLabel": "Duo-directory sessions (Splunk SOAR)",
                 "sparklineDisplay": "off",
                 "trendDisplay": "off",
                 "numberPrecision": 0
@@ -196,7 +218,7 @@
         "viz_by_role": {
             "type": "splunk.column",
             "title": "Sessions by role and sign-in method",
-            "description": "session_started events; auth_method duo (Duo-verified) or role_map (PatchBot's role map)",
+            "description": "session_started events by auth_method: duo (Duo sign-in), duo_directory (a Splunk SOAR run, role from Duo's directory) or role_map (PatchBot's role map)",
             "dataSources": {
                 "primary": "ds_by_role"
             },
@@ -208,6 +230,7 @@
                 "yAxisTitleText": "sessions",
                 "seriesColorsByField": {
                     "duo": "#53A051",
+                    "duo_directory": "#7B56DB",
                     "role_map": "#5A9BD5",
                     "unknown": "#8C9BA5"
                 }
@@ -238,6 +261,7 @@
                 "yAxisTitleText": "sessions",
                 "seriesColorsByField": {
                     "duo": "#53A051",
+                    "duo_directory": "#7B56DB",
                     "role_map": "#5A9BD5",
                     "unknown": "#8C9BA5"
                 }
@@ -256,7 +280,7 @@
         "viz_duo_groups": {
             "type": "splunk.table",
             "title": "Duo groups",
-            "description": "Duo groups on Duo-verified session starts: sessions, initiators and the PatchBot roles they mapped to",
+            "description": "Duo groups on session starts where Duo gave the role (a Duo sign-in, or a Splunk SOAR run looked up in Duo's directory): sessions, initiators and the PatchBot roles they mapped to",
             "dataSources": {
                 "primary": "ds_duo_groups"
             },
@@ -360,7 +384,7 @@
                 "position": {
                     "x": 0,
                     "y": 100,
-                    "w": 280,
+                    "w": 230,
                     "h": 110
                 }
             },
@@ -368,9 +392,9 @@
                 "item": "viz_kpi_initiators",
                 "type": "block",
                 "position": {
-                    "x": 290,
+                    "x": 242,
                     "y": 100,
-                    "w": 280,
+                    "w": 230,
                     "h": 110
                 }
             },
@@ -378,9 +402,19 @@
                 "item": "viz_kpi_duo",
                 "type": "block",
                 "position": {
-                    "x": 580,
+                    "x": 484,
                     "y": 100,
-                    "w": 280,
+                    "w": 230,
+                    "h": 110
+                }
+            },
+            {
+                "item": "viz_kpi_duo_directory",
+                "type": "block",
+                "position": {
+                    "x": 726,
+                    "y": 100,
+                    "w": 230,
                     "h": 110
                 }
             },
@@ -388,9 +422,9 @@
                 "item": "viz_kpi_rolemap",
                 "type": "block",
                 "position": {
-                    "x": 870,
+                    "x": 968,
                     "y": 100,
-                    "w": 280,
+                    "w": 230,
                     "h": 110
                 }
             },
@@ -398,9 +432,9 @@
                 "item": "viz_kpi_revoked",
                 "type": "block",
                 "position": {
-                    "x": 1160,
+                    "x": 1210,
                     "y": 100,
-                    "w": 280,
+                    "w": 230,
                     "h": 110
                 }
             },

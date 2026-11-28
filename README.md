@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 2.0.4  
+Version: 2.0.5  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -255,7 +255,7 @@ python3 -I -m unittest discover -s tools/tests     # conf, SPL, dashboard, resol
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-<version>.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.4.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.5.tgz --included-tags cloud
 ```
 
 `tools/`, its tests and `soar_apps/` are never in the TA package. The
@@ -274,6 +274,22 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 (`mc_incident_types`) by hand if needed.
 
 ## Changelog
+
+### v2.0.5 (2026-11-26)
+
+- CHANGED: Initiators and Roles counts every way a session gets its role. A
+  new tile, "Duo-directory sessions (Splunk SOAR)", counts session starts with
+  `auth_method=duo_directory`: a Splunk SOAR run for a named person, whose role
+  comes from that person's groups in Duo's directory without a sign-in. Before,
+  a stack where only Splunk SOAR had run PatchBot showed 2 sessions started next
+  to 0 Duo-verified and 0 role-map sessions; the six tiles now add up.
+- CHANGED: the dashboard's description and header, the subtitles of Sessions by
+  role and sign-in method and of Duo groups, and the home card name the
+  Duo-directory method. The Duo groups subtitle no longer calls those sessions
+  Duo-verified. Both charts give `duo_directory` a fixed colour (#7B56DB, the
+  purple it already had by default).
+- CHANGED: `docs/data-contract.md` lists `duo_directory` among the
+  `auth_method` values.
 
 ### v2.0.4 (2026-11-24)
 
