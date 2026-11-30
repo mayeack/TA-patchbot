@@ -54,7 +54,7 @@ th { background: var(--thead); font-weight: 620; }
 <main>
 <h1 id="ta-patchbot">TA-patchbot</h1>
 <p><strong>Splunk Technology Add-on for PseudoCo Assistant's PatchBot</strong></p>
-<p>Version: 2.0.7<br />
+<p>Version: 2.0.8<br />
 Author: Splunk AI Governance Team<br />
 License: Apache 2.0</p>
 <hr />
@@ -261,7 +261,11 @@ the hands:</p>
    on the Linux web servers.</li>
 <li>For a Linux Patch Operator the standard-change servers are patched at once
    and the production servers go to PatchBot's Change Board; the approval
-   runs those patches on its own (<strong>get change status</strong> follows it).</li>
+   runs those patches on its own (<strong>get change status</strong> follows it). Within a
+   minute or so of the standard change's verified fixes the investigation
+   carries the note <strong>PatchBot: progress</strong>: the servers verified so far
+   (web-dev-01, web-stg-01), the servers still waiting, and the changes with
+   their change model. Its status does not change.</li>
 <li><strong>PatchBot - ES - Resolve Verified Investigations</strong> runs every minute. When
    every host with an open report for the estate and CVE (last 7 days) has a
    <code>verify_patch</code> call with <code>check_cve_gone = confident</code> newer than its last
@@ -306,7 +310,10 @@ the hands:</p>
 <p><code>| patchbotresolve</code> is idempotent and never overrides an analyst. It leaves
 an investigation that is already in an end status alone, adding PatchBot's
 note if a previous run missed it. It also leaves alone an investigation that
-carries PatchBot's note but is open again: an analyst reopened it. It writes
+carries PatchBot's note but is open again: an analyst reopened it. A row with
+some, not all, servers verified (<code>resolve_step = progress</code>) changes no status
+and adds the progress note once per set of verified servers; the progress
+note never counts as PatchBot's verified-fix note. It writes
 only the CVE, the estate, host names, change IDs and counts. It runs on the
 search's own session: the search is owned by <code>admin</code>, and the command is
 readable by <code>admin</code> and <code>sc_admin</code> only. Its result fields are
@@ -411,6 +418,26 @@ SOAR app and asset. Mission Control answers <code>DELETE</code> on an investigat
 with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV record
 (<code>mc_incident_types</code>) by hand if needed.</p>
 <h2 id="changelog">Changelog</h2>
+<h3 id="v208-2026-11-29">v2.0.8 (2026-11-29)</h3>
+<ul>
+<li>ADDED: a progress note on the ES investigation before it resolves. Until
+  now the investigation showed nothing between the SOAR run and the
+  resolve: <strong>PatchBot - ES - Resolve Verified Investigations</strong> passed a row
+  to <code>| patchbotresolve</code> only once every server in scope was verified, which
+  waits for the normal change's approval. Rows with some servers verified
+  now reach the command too (<code>verified_count&gt;0</code>, <code>resolve_step = progress</code>).
+  Such a row changes no status: it adds one note, <strong>PatchBot: progress</strong>,
+  naming the servers verified so far, the servers still waiting, and the
+  changes with their change model (standard or normal), once per set of
+  verified servers. In the labs it lands within a minute or so of the
+  standard change verifying web-dev-01 and web-stg-01. The search now
+  carries <code>verified_servers</code> and <code>change_models</code> (<code>&lt;change id&gt;:standard</code> or
+  <code>:normal</code>). The note holds IDs, host names, the CVE and counts only. Its
+  title and first words differ from the verified-fix note's, so it never
+  reads as "an analyst reopened it". New result statuses: <code>progress_noted</code>
+  and <code>progress_unchanged</code>. A hand-made row without counts resolves as
+  before.</li>
+</ul>
 <h3 id="v207-2026-11-29">v2.0.7 (2026-11-29)</h3>
 <ul>
 <li>CHANGED: the home dashboard finishes the rename: its heading and its

@@ -26,13 +26,26 @@ inherit_fields=true Mission Control copies the status and disposition onto the
 findings the investigation includes. A disposition is sent because a stack
 that requires one on closing refuses an end status without it.
 
+A row where only some servers are verified (0 < verified_count < scope_count;
+2.0.8) is a progress row: the standard change has patched and verified the
+non-production servers and production waits for the normal change. It changes
+no status. It adds one note, "PatchBot: progress", naming the servers verified
+so far, the servers still waiting and the changes with their change model, and
+adds it once per set of verified servers:
+
+    POST /servicesNS/nobody/missioncontrol/public/v2/investigations/<id>/notes
+         {"title": "PatchBot: progress", "content": "PatchBot progress on ..."}
+
 Idempotent, and it never overrides an analyst:
   - already in an end status (Resolved, Closed): nothing is changed; PatchBot's
     note is added if it is missing (a previous run resolved it and then failed
-    to write the note);
+    to write the note); a progress row adds nothing;
   - not in an end status but PatchBot's note is there: an analyst reopened it
     after PatchBot resolved it, so it is left alone (status "reopened");
-  - otherwise: resolve, then add the note.
+  - a progress row whose progress note (same verified servers) is already
+    there adds nothing (status "progress_unchanged");
+  - otherwise: resolve, then add the note (or, for a progress row, add the
+    progress note).
 
 What the note carries (R-SEC-001): the CVE, the estate, host names, change IDs
 and counts, each checked against a strict pattern. Nothing a person or an
@@ -64,6 +77,12 @@ INVESTIGATION_TYPE = 'exploited_vulnerability'
 
 NOTE_TITLE = 'PatchBot: verified fix'
 NOTE_MARKER = 'PatchBot verified the fix for'
+# The progress note (2.0.8). Its title and its first words differ from the
+# verified-fix note's, so is_patchbot_note() never takes it for that note and
+# a progress note never reads as "an analyst reopened it".
+PROGRESS_TITLE = 'PatchBot: progress'
+PROGRESS_MARKER = 'PatchBot progress on'
+CHANGE_MODELS = ('standard', 'normal')
 DEFAULT_STATUS = 'Resolved'
 DEFAULT_DISPOSITION = 'True Positive - Suspicious Activity'
 # ES's shipped end statuses (reviewstatuses.conf, end = 1): 4 Resolved and
@@ -174,6 +193,63 @@ def note_content(row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION, in
     return ' '.join(parts)[:NOTE_LIMIT]
 
 
+def counts(row):
+    """(scope, verified). Without the count fields (a hand-made row) both default to the number of
+    servers named, so such a row resolves as before 2.0.8."""
+    servers = clean(row.get('servers'))
+    return _int(row.get('scope_count'), len(servers)), _int(row.get('verified_count'), len(servers))
+
+
+def is_partial(row):
+    """Some, not all, servers in scope are verified: the standard change landed, the normal change has not."""
+    scope, verified = counts(row)
+    return 0 < verified < scope
+
+
+def change_labels(row):
+    """The row's change IDs, each with its change model when the search found one
+    (change_models holds "<change id>:standard" or "<change id>:normal")."""
+    models = {}
+    for pair in clean(row.get('change_models')):
+        change, _, model = pair.rpartition(':')
+        if change and model.lower() in CHANGE_MODELS and SAFE_VALUE.match(change):
+            models.setdefault(change, model.lower())
+    return [('{} ({})'.format(c, models[c]) if c in models else c) for c in clean(row.get('change_id'))], models
+
+
+def progress_key(row):
+    """The progress note's first sentence, which names the verified servers: a note that already holds
+    it is not written again, and a new set of verified servers gets a new note."""
+    cve = first(row.get('cve')) or 'the CVE'
+    estate = first(row.get('estate_owner')) or 'its'
+    scope, verified = counts(row)
+    done = clean(row.get('verified_servers'))
+    listed = ' ({})'.format(_listed(done)) if done else ''
+    return '{} {} for the {} estate: fix verified on {} of {} servers in scope{}'.format(
+        PROGRESS_MARKER, cve, estate, verified, scope, listed)
+
+
+def progress_content(row):
+    """The progress note: counts, names and IDs only (R-SEC-001), like the verified-fix note."""
+    done = clean(row.get('verified_servers'))
+    waiting = [s for s in clean(row.get('servers')) if s not in done] if done else []
+    labels, models = change_labels(row)
+    parts = [progress_key(row) + '.']
+    if waiting:
+        parts.append('Not verified yet: {}.'.format(_listed(waiting)))
+    if labels:
+        parts.append('Changes: {}.'.format(_listed(labels)))
+    if 'normal' in models.values():
+        parts.append('Standard changes are applied automatically; normal changes wait for approval on '
+                     "PatchBot's Change Board, and the approval runs their patches.")
+    when = _when(first(row.get('verified_at')))
+    if when:
+        parts.append('Last verification {} (verify_patch with check_cve_gone = confident).'.format(when))
+    parts.append('The investigation stays open: {} ("{}") resolves it once every server in scope is '
+                 'verified.'.format(APP_NAME, RESOLVE_SEARCH))
+    return ' '.join(parts)[:NOTE_LIMIT]
+
+
 # ---------------------------------------------------------------------------
 # ES reads
 # ---------------------------------------------------------------------------
@@ -255,6 +331,12 @@ def is_patchbot_note(note):
     return content.startswith(NOTE_TITLE) and content[len(NOTE_TITLE):].lstrip().startswith(NOTE_MARKER)
 
 
+def has_progress_note(notes, key):
+    """PatchBot's progress note for this set of verified servers is there (ES 8.5 keeps the title, ES 8.8
+    folds it into the content; either way the content holds the key)."""
+    return any(isinstance(n, dict) and key in str(n.get('content') or '') for n in notes)
+
+
 def included_finding_ids(record):
     """The finding IDs an investigation record lists (ES 8.8: consolidated_findings.event_id)."""
     merged = record.get('consolidated_findings') if isinstance(record, dict) else None
@@ -270,9 +352,9 @@ def included_finding_ids(record):
 # ES writes
 # ---------------------------------------------------------------------------
 
-def add_note(transport, ident, content):
+def add_note(transport, ident, content, title=NOTE_TITLE):
     return transport.call('POST', INVESTIGATIONS + '/' + quote_id(ident) + '/notes',
-                          json_body={'title': NOTE_TITLE, 'content': content})
+                          json_body={'title': title, 'content': content})
 
 
 INHERIT_REFUSED = 'MC_0215'   # "The following fields are not allowed to be updated: inherit_fields."
@@ -329,10 +411,47 @@ def _error_detail(code, text):
     return 'HTTP {}: {}'.format(code, ' '.join(str(message).split())[:200])
 
 
+def progress_row(transport, row, kind, ident, record, notes_code, notes, dry_run=False):
+    """A partly verified row: add the progress note once, change nothing else."""
+    out = {'resolve_target': ident, 'resolve_http': ''}
+    scope, verified = counts(row)
+    if is_end_status(record):
+        out.update(resolve_status='already_resolved', resolve_detail='{} {} is already {}; no progress note'.format(
+            kind, ident, status_text(record)))
+        return out
+    if notes_code != 200:
+        out.update(resolve_status='failed', resolve_http=str(notes_code), resolve_detail=(
+            "could not read {} {}'s notes (HTTP {}), so no progress note this run".format(kind, ident, notes_code)))
+        return out
+    if any(is_patchbot_note(n) for n in notes):
+        out.update(resolve_status='reopened', resolve_detail=(
+            '{} {} carries PatchBot\'s note but is {}: an analyst reopened it after PatchBot resolved it, '
+            'so it is left alone'.format(kind, ident, status_text(record) or 'open')))
+        return out
+    if has_progress_note(notes, progress_key(row)):
+        out.update(resolve_status='progress_unchanged', resolve_detail=(
+            '{} {} already carries the progress note for {} of {} servers verified'.format(kind, ident, verified, scope)))
+        return out
+    if dry_run:
+        out.update(resolve_status='dry_run', resolve_detail='would add the progress note to {} {} ({} of {} servers '
+                   'verified)'.format(kind, ident, verified, scope))
+        return out
+    code, text = add_note(transport, ident, progress_content(row), title=PROGRESS_TITLE)
+    out['resolve_http'] = str(code)
+    if code in (200, 201):
+        out.update(resolve_status='progress_noted', resolve_detail='progress note added to {} {} ({} of {} servers '
+                   'verified)'.format(kind, ident, verified, scope))
+    else:
+        out.update(resolve_status='failed', resolve_detail='progress note failed ({}), the next run adds it'.format(
+            _error_detail(code, text)))
+    return out
+
+
 def resolve_row(transport, row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION, dry_run=False):
-    """Resolve one search row. Returns the fields the command adds to it:
-    resolve_status (resolved, already_resolved, reopened, dry_run, not_found,
-    no_target, failed), resolve_detail, resolve_target, resolve_http."""
+    """Resolve one search row, or note its progress when only some servers are verified. Returns the
+    fields the command adds to it: resolve_status (resolved, already_resolved, reopened, progress_noted,
+    progress_unchanged, dry_run, not_found, no_target, failed), resolve_detail, resolve_target,
+    resolve_http."""
     kind, ident = target_of(row)
     if not ident:
         return {'resolve_status': 'no_target', 'resolve_target': '', 'resolve_http': '',
@@ -344,6 +463,8 @@ def resolve_row(transport, row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPO
                    resolve_detail='ES has no {} {} (HTTP {})'.format(kind, ident, code))
         return out
     notes_code, notes = get_notes(transport, ident)
+    if is_partial(row):
+        return progress_row(transport, row, kind, ident, record, notes_code, notes, dry_run=dry_run)
     ours = any(is_patchbot_note(n) for n in notes)
     content = note_content(row, status, disposition)
     if is_end_status(record):

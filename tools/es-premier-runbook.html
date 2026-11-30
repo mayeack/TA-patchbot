@@ -273,7 +273,9 @@ afterwards. It never runs patch servers.</p>
    (<code>deny-patch-outside-role-os</code>).</li>
 <li><strong>Linux operator</strong>: the same as <code>dana.lee</code>. The summary shows 2 patched (web-dev-01,
    web-stg-01 under the standard change) and 2 awaiting approval (the normal change for
-   web-prod-01 and web-prod-02).</li>
+   web-prod-01 and web-prod-02). Within a minute or so the investigation carries the note
+   <strong>PatchBot: progress</strong> (2.0.8): 2 of 4 servers verified, web-prod-01 and web-prod-02 not
+   verified yet, and the standard and normal changes. Its status does not change.</li>
 <li><strong>Change Board</strong>: a Change Approver (<code>sam.ortiz</code>) signs in at <code>&lt;box&gt;/login/duo</code> and approves
    the normal change. The HOTP passcode comes from the AI Trust Console's Passcodes page (Change
    approvers). Get it first: Duo must come back within 5 minutes of <strong>Continue with Duo</strong>, or the
@@ -284,7 +286,8 @@ afterwards. It never runs patch servers.</p>
    carries the note <strong>PatchBot: verified fix</strong> naming the changes and the four servers. On ES 8.8
    ES shows the note's title as its first line.</li>
 </ol>
-<p>To see what the resolve step would do without writing:</p>
+<p>To see what the resolve step would do without writing (add <code>verified_servers</code>,
+<code>scope_count</code> and <code>verified_count</code> below the scope to see the progress note instead):</p>
 <pre><code class="language-spl">| makeresults | eval investigation_id=&quot;&lt;ES-000nn&gt;&quot;, cve=&quot;CVE-2021-41773&quot;, estate_owner=&quot;pseudoco&quot;, servers=split(&quot;web-dev-01,web-stg-01,web-prod-01,web-prod-02&quot;, &quot;,&quot;) | patchbotresolve dry_run=true | table resolve_*
 </code></pre>
 <p>Run the resolve search's own SPL (without the final <code>| patchbotresolve</code>) to see which

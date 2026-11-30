@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 2.0.7  
+Version: 2.0.8  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -156,7 +156,11 @@ the hands:
    on the Linux web servers.
 3. For a Linux Patch Operator the standard-change servers are patched at once
    and the production servers go to PatchBot's Change Board; the approval
-   runs those patches on its own (**get change status** follows it).
+   runs those patches on its own (**get change status** follows it). Within a
+   minute or so of the standard change's verified fixes the investigation
+   carries the note **PatchBot: progress**: the servers verified so far
+   (web-dev-01, web-stg-01), the servers still waiting, and the changes with
+   their change model. Its status does not change.
 4. **PatchBot - ES - Resolve Verified Investigations** runs every minute. When
    every host with an open report for the estate and CVE (last 7 days) has a
    `verify_patch` call with `check_cve_gone = confident` newer than its last
@@ -179,7 +183,10 @@ the hands:
 `| patchbotresolve` is idempotent and never overrides an analyst. It leaves
 an investigation that is already in an end status alone, adding PatchBot's
 note if a previous run missed it. It also leaves alone an investigation that
-carries PatchBot's note but is open again: an analyst reopened it. It writes
+carries PatchBot's note but is open again: an analyst reopened it. A row with
+some, not all, servers verified (`resolve_step = progress`) changes no status
+and adds the progress note once per set of verified servers; the progress
+note never counts as PatchBot's verified-fix note. It writes
 only the CVE, the estate, host names, change IDs and counts. It runs on the
 search's own session: the search is owned by `admin`, and the command is
 readable by `admin` and `sc_admin` only. Its result fields are
@@ -274,6 +281,26 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 (`mc_incident_types`) by hand if needed.
 
 ## Changelog
+
+### v2.0.8 (2026-11-29)
+
+- ADDED: a progress note on the ES investigation before it resolves. Until
+  now the investigation showed nothing between the SOAR run and the
+  resolve: **PatchBot - ES - Resolve Verified Investigations** passed a row
+  to `| patchbotresolve` only once every server in scope was verified, which
+  waits for the normal change's approval. Rows with some servers verified
+  now reach the command too (`verified_count>0`, `resolve_step = progress`).
+  Such a row changes no status: it adds one note, **PatchBot: progress**,
+  naming the servers verified so far, the servers still waiting, and the
+  changes with their change model (standard or normal), once per set of
+  verified servers. In the labs it lands within a minute or so of the
+  standard change verifying web-dev-01 and web-stg-01. The search now
+  carries `verified_servers` and `change_models` (`<change id>:standard` or
+  `:normal`). The note holds IDs, host names, the CVE and counts only. Its
+  title and first words differ from the verified-fix note's, so it never
+  reads as "an analyst reopened it". New result statuses: `progress_noted`
+  and `progress_unchanged`. A hand-made row without counts resolves as
+  before.
 
 ### v2.0.7 (2026-11-29)
 

@@ -247,6 +247,109 @@ class ResolveRowTests(unittest.TestCase):
         self.assertFalse(es.is_end_status({'status': '2', 'status_name': 'In Progress'}))
 
 
+def progress(**extra):
+    """The row the search hands over once dana.lee's standard change has verified web-dev-01 and web-stg-01
+    and the normal change for production waits on the Change Board."""
+    base = row(verified_count='2', verified_servers=['web-dev-01', 'web-stg-01'],
+               change_models=['CHG-1006:standard', 'CHG-1007:normal'])
+    base.update(extra)
+    return base
+
+
+class ProgressTests(unittest.TestCase):
+    """2.0.8: a partly verified row adds one "PatchBot: progress" note and changes no status."""
+
+    def test_progress_adds_one_note_and_no_status(self):
+        fake = FakeES()
+        out = es.resolve_row(fake, progress())
+        self.assertEqual(out['resolve_status'], 'progress_noted', out)
+        self.assertEqual(out['resolve_http'], '201')
+        (note,) = fake.writes()
+        self.assertEqual(note[1], BASE + '/investigations/' + INV + '/notes')
+        self.assertEqual(note[3]['title'], es.PROGRESS_TITLE)
+        content = note[3]['content']
+        self.assertTrue(content.startswith(es.PROGRESS_MARKER + ' CVE-2021-41773 for the pseudoco estate: fix verified '
+                                           'on 2 of 4 servers in scope (web-dev-01, web-stg-01).'), content)
+        for text in ('Not verified yet: web-prod-01, web-prod-02.', 'CHG-1006 (standard), CHG-1007 (normal)',
+                     'Standard changes are applied automatically; normal changes wait for approval',
+                     '2026-11-19', 'The investigation stays open'):
+            self.assertIn(text, content)
+        self.assertEqual(fake.status, 'New', 'a progress row changes no status')
+
+    def test_progress_note_is_written_once(self):
+        for es88 in (False, True):
+            fake = FakeES(es88=es88)
+            self.assertEqual(es.resolve_row(fake, progress())['resolve_status'], 'progress_noted')
+            again = es.resolve_row(fake, progress())
+            self.assertEqual(again['resolve_status'], 'progress_unchanged', (es88, again))
+            self.assertEqual(len(fake.writes()), 1, 'one note, every later run reads and adds nothing')
+
+    def test_new_verified_set_gets_a_new_note(self):
+        fake = FakeES()
+        es.resolve_row(fake, progress())
+        out = es.resolve_row(fake, progress(verified_count='3', verified_servers=['web-dev-01', 'web-prod-01', 'web-stg-01']))
+        self.assertEqual(out['resolve_status'], 'progress_noted', out)
+        self.assertIn('3 of 4 servers in scope', fake.writes()[-1][3]['content'])
+        self.assertEqual(len(fake.writes()), 2)
+
+    def test_progress_note_never_reads_as_reopened(self):
+        """The progress note is not the verified-fix note: once every server is verified the investigation
+        still resolves, and the verified-fix note comes after the progress note."""
+        for es88 in (False, True):
+            fake = FakeES(es88=es88, refuse_inherit=es88)
+            es.resolve_row(fake, progress())
+            self.assertFalse(any(es.is_patchbot_note(n) for n in fake.notes))
+            out = es.resolve_row(fake, row())
+            self.assertEqual(out['resolve_status'], 'resolved', (es88, out))
+            titles = [w[3].get('title') for w in fake.writes() if w[1].endswith('/notes')]
+            self.assertEqual(titles, [es.PROGRESS_TITLE, es.NOTE_TITLE])
+
+    def test_progress_leaves_resolved_and_reopened_alone(self):
+        fake = FakeES(status='Closed')
+        self.assertEqual(es.resolve_row(fake, progress())['resolve_status'], 'already_resolved')
+        self.assertEqual(fake.writes(), [], 'no progress note, and no verified-fix note either')
+        fake = FakeES(status='In Progress', notes=[{'title': es.NOTE_TITLE, 'content': es.NOTE_MARKER + ' it'}])
+        self.assertEqual(es.resolve_row(fake, progress())['resolve_status'], 'reopened')
+        self.assertEqual(fake.writes(), [])
+
+    def test_progress_dry_run_and_unreadable_notes_write_nothing(self):
+        fake = FakeES()
+        out = es.resolve_row(fake, progress(), dry_run=True)
+        self.assertEqual(out['resolve_status'], 'dry_run')
+        self.assertIn('2 of 4', out['resolve_detail'])
+        self.assertEqual(fake.writes(), [])
+        fake = FakeES()
+        real = fake.call
+        fake.call = lambda m, p, query=None, json_body=None: (
+            (500, '{}') if m == 'GET' and p.endswith('/notes') else real(m, p, query, json_body))
+        out = es.resolve_row(fake, progress())
+        self.assertEqual((out['resolve_status'], out['resolve_http']), ('failed', '500'))
+        self.assertEqual(fake.writes(), [], 'unread notes could hold the note already: write nothing')
+
+    def test_failed_progress_note_is_retried(self):
+        fake = FakeES(note_code=500)
+        self.assertEqual(es.resolve_row(fake, progress())['resolve_status'], 'failed')
+        fake.note_code = 201
+        self.assertEqual(es.resolve_row(fake, progress())['resolve_status'], 'progress_noted')
+
+    def test_partial_needs_counts(self):
+        self.assertTrue(es.is_partial(progress()))
+        self.assertFalse(es.is_partial(row()))
+        self.assertFalse(es.is_partial(progress(verified_count='0')))
+        bare = {'investigation_id': INV, 'cve': 'CVE-2021-41773', 'servers': ['web-dev-01', 'web-stg-01']}
+        self.assertFalse(es.is_partial(bare), 'a hand-made row without counts resolves, as before 2.0.8')
+        self.assertEqual(es.resolve_row(FakeES(), bare)['resolve_status'], 'resolved')
+
+    def test_progress_note_carries_only_ids_and_names(self):
+        content = es.progress_content(progress(
+            verified_servers=['web-dev-01', 'rm -rf /'], change_models=['CHG-1006:standard', 'CHG-1007:root', 'x y:normal']))
+        self.assertIn('(web-dev-01)', content)
+        self.assertIn('CHG-1006 (standard), CHG-1007.', content)
+        self.assertNotIn('normal changes wait', content, 'no normal change survived the filter')
+        for junk in ('rm -rf', 'root', 'x y'):
+            self.assertNotIn(junk, content)
+
+
 class CommandTests(unittest.TestCase):
     """bin/patchbotresolve.py with the vendored splunklib (python3 -I safe)."""
 
