@@ -669,6 +669,18 @@ class ExploitAndResolveTests(unittest.TestCase):
         self.assertEqual(dict(meta['commands/patchbotresolve'])['access'],
                          'read : [ admin, sc_admin ], write : [ admin, sc_admin ]')
 
+    def test_exploit_plan_searches_run_as_written(self):
+        # ES runs a task's search as written: no placeholder or $token$ is filled in (2.0.12), and the
+        # investigation's Search tab starts on the last 30 minutes, so each search names its values and time.
+        plan = read_json(EXPLOIT_PLAN)
+        for phase in plan['phases']:
+            for task in phase['tasks']:
+                for s in task['suggestions']['searches']:
+                    self.assertNotRegex(s['spl'], r'<[a-z_]+>|\$[a-z_]+\$', s['name'])
+                    self.assertIn('earliest=-24h latest=now', s['spl'], s['name'])
+                    if 'estate_owner=' in s['spl']:
+                        self.assertNotRegex(s['spl'], r'estate_owner="(?!pseudoco")', s['name'])
+
     def test_exploit_plan(self):
         plan = read_json(EXPLOIT_PLAN)
         other = read_json(PLAN)

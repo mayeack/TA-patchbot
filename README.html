@@ -54,7 +54,7 @@ th { background: var(--thead); font-weight: 620; }
 <main>
 <h1 id="ta-patchbot">TA-patchbot</h1>
 <p><strong>Splunk Technology Add-on for PseudoCo Assistant's PatchBot</strong></p>
-<p>Version: 2.0.10<br />
+<p>Version: 2.0.12<br />
 Author: Splunk AI Governance Team<br />
 License: Apache 2.0</p>
 <hr />
@@ -418,6 +418,22 @@ SOAR app and asset. Mission Control answers <code>DELETE</code> on an investigat
 with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV record
 (<code>mc_incident_types</code>) by hand if needed.</p>
 <h2 id="changelog">Changelog</h2>
+<h3 id="v2012-2026-11-30">v2.0.12 (2026-11-30)</h3>
+<ul>
+<li>FIXED: the Exploited Vulnerability Response Plan's task searches return
+  data when clicked. ES runs a task's search exactly as written and fills
+  nothing into it (not even its predefined <code>$investigation_id$</code> token, tested
+  on ES 8.8), so the <code>&lt;estate_owner&gt;</code>, <code>&lt;src&gt;</code>, <code>&lt;cve&gt;</code> and
+  <code>&lt;investigation_id&gt;</code> placeholders up to 2.0.11 made all nine searches return
+  nothing. Each search now names the workshop's values: estate <code>pseudoco</code>,
+  source <code>203.0.113.66</code> (the attack console) and <code>CVE-2021-41773</code>; the Close
+  search lists every PatchBot event that carries an <code>ES-*</code> investigation ID,
+  with an <code>investigation_id</code> column. Each search also carries
+  <code>earliest=-24h latest=now</code>, because the investigation's Search tab starts
+  on the last 30 minutes, and the per-minute chart uses <code>cont=false</code>. Plan
+  text only: <code>tools/postdeploy.py</code> writes it to <code>mc_response_templates</code>. The
+  app runtime is unchanged.</li>
+</ul>
 <h3 id="v2010-2026-11-29">v2.0.10 (2026-11-29)</h3>
 <ul>
 <li>CHANGED: the Exploited Vulnerability Response Plan's task text. The
