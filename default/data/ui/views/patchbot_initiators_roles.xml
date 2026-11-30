@@ -1,10 +1,10 @@
 <dashboard version="2" theme="dark">
     <label>Initiators and Roles</label>
-    <description>Who started PatchBot and how: sessions by initiator, role and sign-in method (Duo, Duo directory or role map), Duo groups, the initiators PatchBot was denied tool calls for, and every session</description>
+    <description>Who PatchBot acted for, with which role and sign-in</description>
     <definition><![CDATA[
 {
     "title": "Initiators and Roles",
-    "description": "Who started PatchBot and how: sessions by initiator, role and sign-in method (Duo, Duo directory or role map), Duo groups, the initiators PatchBot was denied tool calls for, and every session",
+    "description": "Who PatchBot acted for, with which role and sign-in",
     "dataSources": {
         "ds_sessions": {
             "type": "ds.search",
@@ -106,7 +106,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## Initiators and Roles\nPatchBot acts for the person who started the session (the initiator) with that person's role. On a box with Cisco Duo the initiator is Duo-verified (auth_method duo) and carries their Duo groups, and a Splunk SOAR run takes the named person's role from Duo's directory (duo_directory); without Duo PatchBot falls back to its role map (role_map). The Agent Observability Controls judge every tool call against that role."
+                "markdown": "## Initiators and Roles\nPatchBot acts for one human per session, the initiator, with that human's role, and the Agent Observability Controls judge every tool call against it."
             }
         },
         "viz_kpi_started": {
@@ -218,7 +218,7 @@
         "viz_by_role": {
             "type": "splunk.column",
             "title": "Sessions by role and sign-in method",
-            "description": "session_started events by auth_method: duo (Duo sign-in), duo_directory (a Splunk SOAR run, role from Duo's directory) or role_map (PatchBot's role map)",
+            "description": "Sign-in: duo, duo_directory (a Splunk SOAR run) or role_map (no Duo)",
             "dataSources": {
                 "primary": "ds_by_role"
             },
@@ -280,7 +280,7 @@
         "viz_duo_groups": {
             "type": "splunk.table",
             "title": "Duo groups",
-            "description": "Duo groups on session starts where Duo gave the role (a Duo sign-in, or a Splunk SOAR run looked up in Duo's directory): sessions, initiators and the PatchBot roles they mapped to",
+            "description": "Each Duo group's sessions, initiators and PatchBot roles",
             "dataSources": {
                 "primary": "ds_duo_groups"
             },
@@ -303,7 +303,7 @@
         "viz_denied": {
             "type": "splunk.table",
             "title": "Initiators with denied calls",
-            "description": "Tool calls the Agent Observability Controls denied, by the initiator PatchBot acted for",
+            "description": "Tool calls the Agent Observability Controls denied, by initiator",
             "dataSources": {
                 "primary": "ds_denied"
             },
@@ -326,7 +326,7 @@
         "viz_session_table": {
             "type": "splunk.table",
             "title": "Sessions",
-            "description": "One row per PatchBot session: who, how they signed in, how long, and how many tool calls PatchBot made and was denied",
+            "description": "One row per session: who, sign-in, duration, tool calls and denies",
             "dataSources": {
                 "primary": "ds_session_table"
             },

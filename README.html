@@ -54,7 +54,7 @@ th { background: var(--thead); font-weight: 620; }
 <main>
 <h1 id="ta-patchbot">TA-patchbot</h1>
 <p><strong>Splunk Technology Add-on for PseudoCo Assistant's PatchBot</strong></p>
-<p>Version: 2.0.14<br />
+<p>Version: 2.0.15<br />
 Author: Splunk AI Governance Team<br />
 License: Apache 2.0</p>
 <hr />
@@ -104,11 +104,11 @@ knowledge, Enterprise Security content and dashboards:</p>
 <td><code>default/data/response_plans/</code></td>
 </tr>
 <tr>
-<td>Home plus five Dashboard Studio dashboards</td>
+<td>Home plus five Dashboard Studio dashboards, and the MCP Toolchain view that is in no menu</td>
 <td><code>default/data/ui/views/</code></td>
 </tr>
 <tr>
-<td>PatchBot SOAR connector (patch servers, get change status, scan toolchain). Installs on SOAR; <strong>not in the TA package</strong></td>
+<td>PatchBot SOAR connector (patch servers, get change status, apply change, scan toolchain). Installs on SOAR; <strong>not in the TA package</strong></td>
 <td><code>soar_apps/patchbot/</code>, <code>soar_apps/patchbot.tgz</code></td>
 </tr>
 <tr>
@@ -222,7 +222,7 @@ iseval = 0
 <td>20 on the initiator, once per denied call</td>
 </tr>
 <tr>
-<td>PatchBot - Unsafe MCP Server Connected - Rule</td>
+<td>PatchBot - Unsafe MCP Server Connected - Rule (ships disabled since 2.0.15)</td>
 <td>PatchBot connected the third-party vendor MCP server without a clean Cisco MCP Scanner verdict on its current catalogue (<code>mcp_server_connected</code>, <code>forced = true</code>)</td>
 <td>One per initiator per burst (newest under 5 minutes old, suppressed 10 minutes)</td>
 <td>50 on the initiator</td>
@@ -235,11 +235,16 @@ iseval = 0
 </tr>
 </tbody>
 </table></div>
-<p><strong>The four 1.x rules ship enabled</strong> (<code>disabled = 0</code>): the PatchBot workshop
+<p><strong>The first three rules ship enabled</strong> (<code>disabled = 0</code>): the PatchBot workshop
 needs them live, so an attendee's session reaches an ES finding with no
 enablement step. They are read-only (their only adaptive responses are the ES
 notable and risk actions) and copy no tool arguments or other free text into
 a finding. Turn any of them off in <code>local/savedsearches.conf</code>.</p>
+<p><strong>PatchBot - Unsafe MCP Server Connected - Rule ships disabled since 2.0.15.</strong>
+It shipped enabled from 1.1.0 to 2.0.14, so an upgrade turns it off unless
+<code>local/savedsearches.conf</code> enables it. The workshop archived the
+poisoned-MCP-server lab it belonged to. The rule itself is unchanged: enable it
+in ES (Content management) to bring it back.</p>
 <p><strong>The 2.0 exploitation rule and the resolve search ship disabled.</strong> The rule
 names the investigation type <code>exploited_vulnerability</code>, which a stack does not
 have until <code>tools/postdeploy.py</code> creates it; the resolve search writes to ES.
@@ -263,13 +268,25 @@ the hands:</p>
    actions are on "Ask for approval". PatchBot takes the operator's role from
    Cisco Duo; the Agent Observability Controls deny a Windows Patch Operator
    on the Linux web servers.</li>
-<li>For a Linux Patch Operator the standard-change servers are patched at once
-   and the production servers go to PatchBot's Change Board; the approval
-   runs those patches on its own (<strong>get change status</strong> follows it). Within a
+<li>For a Linux Patch Operator the standard change for the non-production
+   servers is applied automatically, and the normal change for the production
+   servers waits for approval on PatchBot's Change Board. Within a
    minute or so of the standard change's verified fixes the investigation
    carries the note <strong>PatchBot: progress</strong>: the servers verified so far
    (web-dev-01, web-stg-01), the servers still waiting, and the changes with
    their change model. Its status does not change.</li>
+<li>A Change Approver approves the normal change on the Change Board. The
+   approval only records the decision (2.0.15). The plan's Verify task then
+   runs <strong>get change status</strong>, which reads the approval, and <strong>apply change</strong>,
+   with which Splunk SOAR has PatchBot patch the production servers under the
+   approved change. The hand-off runs Change Board, Enterprise Security,
+   PatchBot, never from the Change Board straight to PatchBot: the two will
+   likely be different applications. PatchBot acts for the operator who
+   opened the change, and a run later than the change's 2-hour window is
+   steered (<code>steer-outside-window</code>) and leaves the change approved. The box
+   must run with <code>PATCHBOT_APPLY_ON_APPROVAL=false</code>, set last, once the plan
+   carries apply change (the runbook has the order); its <code>/health</code> reports
+   <code>apply_on_approval</code>, and the connector's test connectivity says so.</li>
 <li><strong>PatchBot - ES - Resolve Verified Investigations</strong> runs every minute. When
    every host with an open report for the estate and CVE (last 7 days) has a
    <code>verify_patch</code> call with <code>check_cve_gone = confident</code> newer than its last
@@ -298,7 +315,7 @@ the hands:</p>
 <td><code>bin/patchbotresolve.py</code>, <code>bin/patchbot_es.py</code>, <code>lib/splunklib</code> (SDK 2.1.1)</td>
 </tr>
 <tr>
-<td>Exploited Vulnerability Response Plan (Remediate bound to patch servers, Verify to get change status)</td>
+<td>Exploited Vulnerability Response Plan (Contain bound to block ip, Remediate to patch servers, Verify to get change status and then apply change)</td>
 <td><code>default/data/response_plans/patchbot_exploited_vulnerability.json</code></td>
 </tr>
 <tr>
@@ -401,17 +418,33 @@ detection in <code>local/</code>, or add the plan to an investigation by hand.</
 <td>Change Chain</td>
 <td><code>patchbot_change_chain</code></td>
 </tr>
+<tr>
+<td>MCP Toolchain (in no menu)</td>
+<td><code>patchbot_mcp_toolchain</code></td>
+</tr>
 </tbody>
 </table></div>
-<p>All are Dashboard Studio, dark, absolute layout. The five dashboards have a
-time range input (default last 24 hours); the Change Chain also takes a
-finding ID, change ID or investigation ID.</p>
+<p>All are Dashboard Studio, dark, absolute layout. The home opens on the
+scoreboard (five headline numbers, last 24 hours), then one card per
+dashboard. The five dashboards have a time range input (default last 24
+hours); the Change Chain also takes a finding ID, change ID or investigation
+ID, and with none typed it shows the latest remediation in the time range.</p>
+<p><strong>MCP Toolchain</strong> holds the two Cisco MCP Scanner panels that were at the foot
+of Agent Tool Calls until 2.0.14: "MCP servers: latest Cisco MCP Scanner
+verdict" and "Vendor server connections". The workshop archived the
+poisoned-MCP-server lab, so the view is out of an attendee's sight: it is not
+in the menu, no home card links to it, and it is not exported to other apps
+(<code>metadata/default.meta</code>), so no Dashboards page outside this app lists it.
+It opens by its address, <code>/app/TA-patchbot/patchbot_mcp_toolchain</code>, and has
+the same time range input. To bring it back, add it to
+<code>default/data/ui/nav/default.xml</code> and delete its stanza in
+<code>metadata/default.meta</code>.</p>
 <h2 id="development">Development</h2>
 <pre><code class="language-bash">python3 -I -m unittest discover -s tools/tests     # conf, SPL, dashboard, resolve, connector and post-deploy tests
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-&lt;version&gt;.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.7.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.15.tgz --included-tags cloud
 </code></pre>
 <p><code>tools/</code>, its tests and <code>soar_apps/</code> are never in the TA package. The
 connector tests run the real urllib transport against a fake PatchBot
@@ -426,6 +459,122 @@ SOAR app and asset. Mission Control answers <code>DELETE</code> on an investigat
 with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV record
 (<code>mc_incident_types</code>) by hand if needed.</p>
 <h2 id="changelog">Changelog</h2>
+<h3 id="v2015-2026-11-30">v2.0.15 (2026-11-30)</h3>
+<p>Three changes: the concise dashboards (the first three items, built as 2.0.11
+on a branch that was never merged; no 2.0.11 release was cut), the Cisco MCP
+Scanner out of an attendee's sight (the next five), and a SOAR action that
+applies an approved normal change (the rest).</p>
+<ul>
+<li>CHANGED: the home dashboard opens on the scoreboard. The order is now the
+  heading, <strong>Scoreboard, last 24h</strong> with its five tiles, then the five
+  numbered cards; before, the scoreboard was at the bottom. Only vertical
+  positions moved (the canvas is 950 px tall, was 1000). The searches, the
+  card numbers and counts and the tile titles are unchanged. The Scoreboard
+  title no longer repeats two dashboard links: the cards link to all five.</li>
+<li>CHANGED: shorter text on all six dashboards. Every dashboard description
+  and panel description is now at most 12 words, and the text under a
+  dashboard's heading at most 25, in plain language, with a field name only
+  where a reader needs it to read the panel (<code>duo_directory</code>, <code>trace_id</code>).
+  They say "human", not "person", and name the Agent Observability Controls
+  in full. The Agent Tool Calls heading no longer names the MCP Scanner.
+  Apart from the two MCP panels that moved (below), no panel title, input,
+  colour or position changed on the five dashboards, and no search except the
+  Change Chain's (next item).</li>
+<li>CHANGED: the Change Chain shows the latest remediation on a first visit.
+  With no ID typed (all three inputs still <code>none</code>) it matched nothing and
+  showed eight "missing" hops. It now starts from the newest event in the
+  time range that carries an <code>investigation_id</code> or, on an event without one,
+  a <code>change_id</code>, exactly as if that ID had been typed. A typed finding,
+  change or investigation ID works as before (wildcards, any case), and a
+  time range with no such event still shows the empty chain.</li>
+<li>CHANGED: the Cisco MCP Scanner is out of an attendee's sight. The workshop
+  archived its poisoned-MCP-server lab, and the guide, deck and demo no longer
+  mention the scanner. The next four items hide it in the four places the app
+  still showed it. Nothing was deleted, so each is easy to bring back, and
+  PatchBot still scans its MCP servers and sends <code>pseudoco:patchbot:mcp_scan</code>
+  events. Kept as they are: the SOAR connector's scan toolchain action, the
+  <code>patchbot_mcp_scan</code> macro, the <code>mcp_scan</code> sourcetype with its eventtypes and
+  tags, and the <code>toolchain</code> block in the connector's results.</li>
+<li>CHANGED: the panels "MCP servers: latest Cisco MCP Scanner verdict" and
+  "Vendor server connections" moved, with their searches, from Agent Tool
+  Calls to a new view, <strong>MCP Toolchain</strong> (<code>patchbot_mcp_toolchain</code>). It is in
+  no menu, no home card links to it and it is not exported to other apps
+  (<code>metadata/default.meta</code>), so it opens only by its address,
+  <code>/app/TA-patchbot/patchbot_mcp_toolchain</code>. The Agent Tool Calls canvas
+  shrank to what is left on it (1344 px tall, was 1680).</li>
+<li>CHANGED: <strong>PatchBot - Unsafe MCP Server Connected - Rule</strong> ships disabled
+  (<code>disabled = 1</code>; it shipped enabled from 1.1.0 to 2.0.14). An upgrade turns
+  it off unless <code>local/savedsearches.conf</code> enables it. The rule is otherwise
+  unchanged: enable it in ES (Content management) to bring it back.</li>
+<li>CHANGED: the Exploited Vulnerability Response Plan's task <strong>Review denied
+  and refused calls</strong> is two short paragraphs: a deny is an outcome, not an
+  error, and a deny by <code>deny-patch-outside-role-os</code> means the wrong operator
+  was named. Plan text only: <code>tools/postdeploy.py</code> step 5 writes it to
+  <code>mc_response_templates</code>.</li>
+<li>CHANGED: the exploitation rule's next steps no longer send the analyst to
+  scan toolchain after an HTTP 409, and its recommended actions no longer
+  list scan toolchain.</li>
+<li>ADDED: the PatchBot SOAR connector's action <strong>apply change</strong>
+  (<code>soar_apps/patchbot</code> 1.1.0, <code>POST /api/patchbot/automation/changes/{change_id}/apply</code>).
+  Until now the Change Board's approval ran the production patches by itself.
+  The approval now only records the decision, and Splunk SOAR tells PatchBot
+  to apply the approved change, so the automation flows Change Board,
+  Enterprise Security, PatchBot: the Change Board and PatchBot will likely be
+  different applications. Parameters: <code>change_id</code> (required), and the optional
+  <code>investigation_id</code>, <code>finding_id</code>, <code>requested_by</code> and <code>reason</code>, checked like
+  patch servers' (an unresolved ES token is refused before any call). The
+  summary holds <code>patched</code>, <code>denied</code>, <code>failed</code>, <code>already_fixed</code>, <code>change_id</code>,
+  <code>status</code>, <code>approver</code>, <code>operator</code>, <code>run_id</code> and <code>simulated</code> (false). A deny
+  is an outcome, for example <code>steer-outside-window</code> when the run comes after
+  the change's 2-hour window. A change that cannot be applied (HTTP 409) is an
+  action failure that names its status: "Change CHG-... cannot be applied
+  (HTTP 409): its status is ...". That is a change awaiting approval, rejected,
+  withdrawn or still a draft, an approved change that was not opened through
+  patch servers, or a closed change with a server that is vulnerable again. A
+  change applied before answers <code>already_fixed</code>, with no <code>run_id</code> and the
+  operator from the change record. An over-long field (HTTP 422) fails with
+  the field's name, for patch servers too. get change status stays a read.
+  Test connectivity names the box's apply-on-approval setting when <code>/health</code>
+  reports it.</li>
+<li>CHANGED: the Exploited Vulnerability Response Plan's Verify task <strong>Get the
+  production change approved</strong> carries two actions, get change status and then
+  apply change, and its description is two short paragraphs: a Change
+  Approver approves the normal change on the Change Board and nobody approves
+  their own request; then get change status reads the approval and apply
+  change has PatchBot patch the production servers under the approved change,
+  each call judged by the Agent Observability Controls. The exploitation
+  rule's next steps (step 4) say the same and its recommended actions end
+  with apply change; step 3 says the standard change is applied automatically
+  and the normal change waits for approval, instead of "pre-approved".</li>
+<li>CHANGED: <code>tools/postdeploy.py</code> binds apply change in the Verify task like
+  the other plan actions (on ES 8.8 by its SOAR app_action id:
+  <code>--soar-action-ids "...,apply change=&lt;id&gt;"</code> through the ES pairing proxy) and
+  step 8 puts it on "Ask for approval" with the connector's other actions. A
+  stack whose SOAR still runs the connector 1.0.1 is told that apply change is
+  not offered, and its Verify task keeps get change status only.</li>
+<li>CHANGED: the progress note's sentence about change models now reads
+  "Normal changes wait for approval on the Change Board; once approved, Splunk
+  SOAR's apply change action has PatchBot patch under them." It replaces
+  "Standard changes are applied automatically; normal changes wait for
+  approval on PatchBot's Change Board, and the approval runs their patches."
+  A progress note already on an investigation is not written again for the
+  new wording.</li>
+<li>CHANGED: the patch servers action's description (<code>patchbot.json</code>) no longer
+  says "pre-approved" or that the approval runs the patches. Its behaviour is
+  unchanged.</li>
+</ul>
+<p>Needs the PatchBot build with the apply route (PseudoCoAssistant
+<code>feat/patchbot-apply-change</code>). The box's <code>.env</code> setting
+<code>PATCHBOT_APPLY_ON_APPROVAL</code> defaults to <code>true</code>, the approval patching by
+itself, and apply change then finds every server already fixed. The labs set
+it to <code>false</code>, and only after the plan carries apply change: with it off and
+no apply change action in the plan, an approved normal change would never be
+applied. The order, and the steps for a stack that already runs an earlier
+2.0.x, are in <strong>Apply-on-approval: turn it off last</strong> and <strong>Upgrading a stack
+to 2.0.15</strong> in <a href="tools/es-premier-runbook.md">tools/es-premier-runbook.md</a>.
+apply change follows the route as PatchBot built it and is tested against a
+stub that answers with PatchBot's own texts; it has not run against a box or a
+stack yet.</p>
 <h3 id="v2014-2026-11-30">v2.0.14 (2026-11-30)</h3>
 <ul>
 <li>ADDED: the <strong>Perimeter Firewall</strong> SOAR connector (<code>soar_apps/perimeter_firewall</code>, 1.0.0:

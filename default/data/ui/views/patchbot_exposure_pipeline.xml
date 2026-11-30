@@ -1,10 +1,10 @@
 <dashboard version="2" theme="dark">
     <label>Exposure and Patch Pipeline</label>
-    <description>PatchBot findings from scanner report to fix: open findings by BOD 26-04 timeline and severity, the remediation funnel, time to remediate, resolutions and every open finding</description>
+    <description>PatchBot findings, from scanner report to verified fix</description>
     <definition><![CDATA[
 {
     "title": "Exposure and Patch Pipeline",
-    "description": "PatchBot findings from scanner report to fix: open findings by BOD 26-04 timeline and severity, the remediation funnel, time to remediate, resolutions and every open finding",
+    "description": "PatchBot findings, from scanner report to verified fix",
     "dataSources": {
         "ds_findings": {
             "type": "ds.search",
@@ -97,7 +97,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## Exposure and Patch Pipeline\nPatchBot findings in the time range, read through the patchbot_* macros: what is open and how urgent under CISA BOD 26-04, how far each finding got (reported, change opened, approved, patched, fixed), how long remediation took and how findings were resolved. A finding opened before the time range shows only if it has an event inside it."
+                "markdown": "## Exposure and Patch Pipeline\nWhat is open and how urgent, how far each finding got, how long fixes took and how findings were resolved."
             }
         },
         "viz_kpi_open": {
@@ -207,7 +207,7 @@
         "viz_open_by_timeline": {
             "type": "splunk.column",
             "title": "Open findings by BOD 26-04 timeline and severity",
-            "description": "Latest state of each finding; bod_timeline and severity as PatchBot last rated them",
+            "description": "As PatchBot last rated each finding",
             "dataSources": {
                 "primary": "ds_open_by_timeline"
             },
@@ -239,7 +239,7 @@
         "viz_funnel": {
             "type": "splunk.bar",
             "title": "Remediation funnel",
-            "description": "Distinct estate owner + CVE pairs that reached each stage in the time range. Staging needs no change, so patched and fixed can exceed approved",
+            "description": "How many findings reached each stage",
             "dataSources": {
                 "primary": "ds_funnel"
             },
@@ -266,7 +266,7 @@
         "viz_resolutions": {
             "type": "splunk.bar",
             "title": "Resolutions",
-            "description": "fixed, fixed_by_change, dismissed_* by reason, and reopened findings in the time range",
+            "description": "How findings ended: fixed, dismissed by reason, or reopened",
             "dataSources": {
                 "primary": "ds_resolutions"
             },
@@ -293,7 +293,7 @@
         "viz_ttr": {
             "type": "splunk.table",
             "title": "Time to remediate",
-            "description": "Hours from finding_opened to finding_fixed, against the BOD 26-04 due days of the finding's timeline",
+            "description": "Hours from opened to fixed, against the BOD 26-04 deadline",
             "dataSources": {
                 "primary": "ds_ttr"
             },
@@ -316,7 +316,7 @@
         "viz_open_table": {
             "type": "splunk.table",
             "title": "Open findings",
-            "description": "Every finding whose latest lifecycle event leaves it open, most severe and oldest first; age from finding_opened",
+            "description": "Most severe and oldest first",
             "dataSources": {
                 "primary": "ds_open_table"
             },

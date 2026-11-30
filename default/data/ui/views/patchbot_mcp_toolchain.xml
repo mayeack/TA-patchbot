@@ -1,0 +1,168 @@
+<dashboard version="2" theme="dark">
+    <label>MCP Toolchain</label>
+    <description>Cisco MCP Scanner verdicts and vendor server connections</description>
+    <definition><![CDATA[
+{
+    "title": "MCP Toolchain",
+    "description": "Cisco MCP Scanner verdicts and vendor server connections",
+    "dataSources": {
+        "ds_mcp_scans": {
+            "type": "ds.search",
+            "name": "MCP server scans",
+            "options": {
+                "query": "`patchbot_mcp_scan` event_type=\"mcp_server_scanned\"\n| eval threats=mvjoin(threats, \", \"), unsafe_tools=mvjoin(unsafe_tools, \", \"), analyzers=mvjoin(analyzers_ran, \", \")\n| stats latest(_time) as scanned, latest(is_safe) as is_safe, latest(severity) as severity, latest(threats) as threats, latest(unsafe_tools) as unsafe_tools, latest(analyzers) as analyzers by estate_owner, server\n| eval verdict=if(is_safe==\"true\", \"safe\", \"UNSAFE\"), scanned=strftime(scanned, \"%Y-%m-%d %H:%M\")\n| sort verdict, estate_owner, server\n| table estate_owner, server, verdict, severity, threats, unsafe_tools, analyzers, scanned"
+            }
+        },
+        "ds_mcp_connects": {
+            "type": "ds.search",
+            "name": "Vendor server connections",
+            "options": {
+                "query": "`patchbot_mcp_scan` (event_type=\"mcp_server_connected\" OR event_type=\"mcp_server_connect_refused\")\n| eval decision=case(event_type==\"mcp_server_connect_refused\", \"refused\", forced==\"true\", \"FORCED\", 1=1, \"connected\"), time=strftime(_time, \"%Y-%m-%d %H:%M:%S\")\n| sort - _time\n| table time, estate_owner, initiator, server, decision, reason"
+            }
+        }
+    },
+    "visualizations": {
+        "viz_header": {
+            "type": "splunk.markdown",
+            "options": {
+                "fontColor": "#FFFFFF",
+                "backgroundColor": "transparent",
+                "markdown": "## MCP Toolchain\nThe Cisco MCP Scanner's latest verdict on each MCP server PatchBot uses, and every attempt to connect the vendor server."
+            }
+        },
+        "viz_rect_mcp_scans": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_rect_mcp_connects": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_mcp_scans": {
+            "type": "splunk.table",
+            "title": "MCP servers: latest Cisco MCP Scanner verdict",
+            "description": "The scanner's last verdict on each server's tool catalogue",
+            "dataSources": {
+                "primary": "ds_mcp_scans"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 8,
+                "headerVisibility": "fixed"
+            }
+        },
+        "viz_mcp_connects": {
+            "type": "splunk.table",
+            "title": "Vendor server connections",
+            "description": "Each attempt to connect the vendor server: connected, refused or FORCED",
+            "dataSources": {
+                "primary": "ds_mcp_connects"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 8,
+                "headerVisibility": "fixed"
+            }
+        }
+    },
+    "inputs": {
+        "input_time": {
+            "type": "input.timerange",
+            "title": "Time Range",
+            "options": {
+                "token": "time",
+                "defaultValue": "-24h,now"
+            }
+        }
+    },
+    "defaults": {
+        "dataSources": {
+            "ds.search": {
+                "options": {
+                    "queryParameters": {
+                        "earliest": "$time.earliest$",
+                        "latest": "$time.latest$"
+                    }
+                }
+            }
+        }
+    },
+    "layout": {
+        "type": "absolute",
+        "options": {
+            "width": 1440,
+            "height": 446,
+            "showTitleAndDescription": true,
+            "backgroundColor": "#171D21"
+        },
+        "structure": [
+            {
+                "item": "viz_header",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 0,
+                    "w": 1440,
+                    "h": 90
+                }
+            },
+            {
+                "item": "viz_rect_mcp_scans",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 100,
+                    "w": 920,
+                    "h": 320
+                }
+            },
+            {
+                "item": "viz_mcp_scans",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 108,
+                    "w": 904,
+                    "h": 304
+                }
+            },
+            {
+                "item": "viz_rect_mcp_connects",
+                "type": "block",
+                "position": {
+                    "x": 936,
+                    "y": 100,
+                    "w": 504,
+                    "h": 320
+                }
+            },
+            {
+                "item": "viz_mcp_connects",
+                "type": "block",
+                "position": {
+                    "x": 944,
+                    "y": 108,
+                    "w": 488,
+                    "h": 304
+                }
+            }
+        ],
+        "globalInputs": [
+            "input_time"
+        ]
+    }
+}
+]]></definition>
+</dashboard>

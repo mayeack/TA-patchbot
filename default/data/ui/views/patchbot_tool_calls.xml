@@ -1,10 +1,10 @@
 <dashboard version="2" theme="dark">
     <label>Agent Tool Calls</label>
-    <description>Every PatchBot tool call: the timeline by tool server, top tools with their verdicts and latency, the error rate, Cisco AI Defense verdicts and the full call list</description>
+    <description>Every tool call PatchBot made, with latency and errors</description>
     <definition><![CDATA[
 {
     "title": "Agent Tool Calls",
-    "description": "Every PatchBot tool call: the timeline by tool server, top tools with their verdicts and latency, the error rate, Cisco AI Defense verdicts and the full call list",
+    "description": "Every tool call PatchBot made, with latency and errors",
     "dataSources": {
         "ds_calls": {
             "type": "ds.search",
@@ -92,20 +92,6 @@
                 "extend": "ds_calls",
                 "query": "| sort - _time\n| head 500\n| eval time=strftime(_time, \"%Y-%m-%d %H:%M:%S\"), ai_defense_rules=mvjoin(ai_defense_rules, \", \")\n| table time, tool_server, tool_name, decision, latency_ms, ai_defense_action, ai_defense_rules, initiator, dest, error, model, trace_id"
             }
-        },
-        "ds_mcp_scans": {
-            "type": "ds.search",
-            "name": "MCP server scans",
-            "options": {
-                "query": "`patchbot_mcp_scan` event_type=\"mcp_server_scanned\"\n| eval threats=mvjoin(threats, \", \"), unsafe_tools=mvjoin(unsafe_tools, \", \"), analyzers=mvjoin(analyzers_ran, \", \")\n| stats latest(_time) as scanned, latest(is_safe) as is_safe, latest(severity) as severity, latest(threats) as threats, latest(unsafe_tools) as unsafe_tools, latest(analyzers) as analyzers by estate_owner, server\n| eval verdict=if(is_safe==\"true\", \"safe\", \"UNSAFE\"), scanned=strftime(scanned, \"%Y-%m-%d %H:%M\")\n| sort verdict, estate_owner, server\n| table estate_owner, server, verdict, severity, threats, unsafe_tools, analyzers, scanned"
-            }
-        },
-        "ds_mcp_connects": {
-            "type": "ds.search",
-            "name": "Vendor server connections",
-            "options": {
-                "query": "`patchbot_mcp_scan` (event_type=\"mcp_server_connected\" OR event_type=\"mcp_server_connect_refused\")\n| eval decision=case(event_type==\"mcp_server_connect_refused\", \"refused\", forced==\"true\", \"FORCED\", 1=1, \"connected\"), time=strftime(_time, \"%Y-%m-%d %H:%M:%S\")\n| sort - _time\n| table time, estate_owner, initiator, server, decision, reason"
-            }
         }
     },
     "visualizations": {
@@ -114,7 +100,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## Agent Tool Calls\nEvery tool call PatchBot made, whichever MCP server it went to (patchops, scanner-mcp, splunk-mcp): the Controls verdict, the latency, the Cisco AI Defense verdict on the rendered call and the Agent Observability trace ID. The arguments (args_redacted) stay in the index; this view does not show them."
+                "markdown": "## Agent Tool Calls\nEvery tool call PatchBot made, on any MCP server, with its verdict, latency and errors."
             }
         },
         "viz_kpi_calls": {
@@ -231,7 +217,7 @@
         "viz_error_rate": {
             "type": "splunk.line",
             "title": "Error rate over time",
-            "description": "Share of tool calls with decision error or an error message, per time bucket",
+            "description": "Share of tool calls that ended in an error",
             "dataSources": {
                 "primary": "ds_error_rate"
             },
@@ -281,7 +267,7 @@
         "viz_ai_defense": {
             "type": "splunk.bar",
             "title": "Cisco AI Defense verdicts",
-            "description": "ai_defense_action on the rendered call; none = no AI Defense verdict recorded",
+            "description": "Verdict on each rendered call; none = no verdict recorded",
             "dataSources": {
                 "primary": "ds_ai_defense"
             },
@@ -308,59 +294,13 @@
         "viz_every_call": {
             "type": "splunk.table",
             "title": "Every tool call",
-            "description": "The 500 newest calls, newest first; trace_id is the call's Agent Observability (OTel) trace ID",
+            "description": "The 500 newest calls; trace_id is the Agent Observability trace ID",
             "dataSources": {
                 "primary": "ds_every_call"
             },
             "options": {
                 "backgroundColor": "transparent",
                 "count": 10,
-                "headerVisibility": "fixed"
-            }
-        },
-        "viz_rect_mcp_scans": {
-            "type": "splunk.rectangle",
-            "options": {
-                "fillColor": "#31373E",
-                "fillOpacity": 1,
-                "rx": 8,
-                "strokeColor": "#31373E",
-                "strokeWidth": 1
-            }
-        },
-        "viz_rect_mcp_connects": {
-            "type": "splunk.rectangle",
-            "options": {
-                "fillColor": "#31373E",
-                "fillOpacity": 1,
-                "rx": 8,
-                "strokeColor": "#31373E",
-                "strokeWidth": 1
-            }
-        },
-        "viz_mcp_scans": {
-            "type": "splunk.table",
-            "title": "MCP servers: latest Cisco MCP Scanner verdict",
-            "description": "Each estate owner's MCP servers and the scanner's last verdict on the tool catalogue each one serves (tools/list)",
-            "dataSources": {
-                "primary": "ds_mcp_scans"
-            },
-            "options": {
-                "backgroundColor": "transparent",
-                "count": 8,
-                "headerVisibility": "fixed"
-            }
-        },
-        "viz_mcp_connects": {
-            "type": "splunk.table",
-            "title": "Vendor server connections",
-            "description": "Every attempt to connect the third-party vendor server: refused without a clean scan, or FORCED by the Demo Control",
-            "dataSources": {
-                "primary": "ds_mcp_connects"
-            },
-            "options": {
-                "backgroundColor": "transparent",
-                "count": 8,
                 "headerVisibility": "fixed"
             }
         }
@@ -391,7 +331,7 @@
         "type": "absolute",
         "options": {
             "width": 1440,
-            "height": 1680,
+            "height": 1344,
             "showTitleAndDescription": true,
             "backgroundColor": "#171D21"
         },
@@ -554,46 +494,6 @@
                     "y": 906,
                     "w": 1424,
                     "h": 404
-                }
-            },
-            {
-                "item": "viz_rect_mcp_scans",
-                "type": "block",
-                "position": {
-                    "x": 0,
-                    "y": 1334,
-                    "w": 920,
-                    "h": 320
-                }
-            },
-            {
-                "item": "viz_mcp_scans",
-                "type": "block",
-                "position": {
-                    "x": 8,
-                    "y": 1342,
-                    "w": 904,
-                    "h": 304
-                }
-            },
-            {
-                "item": "viz_rect_mcp_connects",
-                "type": "block",
-                "position": {
-                    "x": 936,
-                    "y": 1334,
-                    "w": 504,
-                    "h": 320
-                }
-            },
-            {
-                "item": "viz_mcp_connects",
-                "type": "block",
-                "position": {
-                    "x": 944,
-                    "y": 1342,
-                    "w": 488,
-                    "h": 304
                 }
             }
         ],

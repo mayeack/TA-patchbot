@@ -106,6 +106,20 @@ th { background: var(--thead); font-weight: 620; }
 <code>/api/patchbot/automation/remediate</code>) or by the Change Board approval of such a run's change
 carries these on <strong>every</strong> session, tool, change and patch event it writes. TA-patchbot's resolve
 search links the run to the ES investigation through them.</p>
+<p>From TA-patchbot 2.0.15 (PatchBot connector 1.1.0) the production patches of a normal change are a
+run started from Splunk SOAR too: <em>apply change</em>,
+<code>POST /api/patchbot/automation/changes/{change_id}/apply</code>, after the Change Board approval, which
+then only records the decision (the box runs with <code>PATCHBOT_APPLY_ON_APPROVAL=false</code>; <code>/health</code>
+reports <code>apply_on_approval</code>). An approved change's patches write the same events whichever way
+they start, with the same fields, and the route adds no event type: <code>patch_installed</code>, the
+<code>apply_patch</code> and <code>verify_patch</code> tool calls, and <code>change_closed</code>. Only <code>requested_via</code> differs:
+<code>splunk_soar</code> on an apply change run, <code>change_board_approval</code> when the approval ran the patches.
+On an apply change run the patch and tool events carry the <code>investigation_id</code>, <code>es_finding_id</code>
+and <code>requested_by</code> the action passed, and for any it left out the ones the change kept from
+patch servers. A change event always carries the change's own <code>investigation_id</code>, and the
+change's requester in <code>requested_by</code>. A change that is already applied runs nothing and writes
+no event. TA-patchbot reads <code>requested_via</code> nowhere (no search, detection or dashboard keys on
+it).</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -128,7 +142,7 @@ search links the run to the ES investigation through them.</p>
 </tr>
 <tr>
 <td><code>requested_via</code></td>
-<td><code>splunk_soar</code> (the patch run) or <code>change_board_approval</code> (the approved change running itself)</td>
+<td><code>splunk_soar</code>: a run Splunk SOAR started, which is the patch run (<em>patch servers</em>) and, from 2.0.15, the apply run (<em>apply change</em>). <code>change_board_approval</code>: the approved change running itself, on a box that applies on approval (<code>PATCHBOT_APPLY_ON_APPROVAL=true</code>)</td>
 </tr>
 <tr>
 <td><code>operator</code>, <code>initiator</code>, <code>initiator_role</code></td>
@@ -693,6 +707,7 @@ no longer counts.</p>
 <h3 id="pseudocopatchbotmcp_scan-cisco-mcp-scanner-verdicts-and-mcp-connections-cim-vulnerabilities"><code>pseudoco:patchbot:mcp_scan</code> — Cisco MCP Scanner verdicts and MCP connections (CIM Vulnerabilities)</h3>
 <p><code>event_type</code>: <code>mcp_server_scanned</code>, <code>mcp_tool_finding</code>, <code>mcp_server_scan_failed</code>, <code>mcp_server_catalogue_changed</code>, <code>mcp_server_connect_refused</code>, <code>mcp_server_connected</code>, <code>mcp_server_disconnected</code></p>
 <p>PatchBot hands each MCP server's tool catalogue (its <code>tools/list</code>) to Cisco's open-source MCP Scanner (<code>cisco-ai-mcp-scanner</code>) in offline <code>static</code> mode. An <code>mcp_tool_finding</code> is tagged <code>report</code> + <code>vulnerability</code>: the MCP server is the asset.</p>
+<p>The contract is unchanged in TA-patchbot 2.0.15: PatchBot sends these events as before, and the TA keeps the sourcetype, the macro <code>patchbot_mcp_scan</code> and both eventtypes. What moved is where the TA shows them, because the workshop archived the poisoned-MCP-server lab: the two panels that read them are on the view MCP Toolchain (<code>/app/TA-patchbot/patchbot_mcp_toolchain</code>, in no menu) instead of Agent Tool Calls, and PatchBot - Unsafe MCP Server Connected - Rule, which reads <code>mcp_server_connected</code> with <code>forced = true</code>, ships disabled.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>

@@ -14,8 +14,9 @@ tools/es-premier-runbook.md.
      perimeter_firewall                  and automation token
   5. Exploited Vulnerability Response    KV mc_response_templates: Contain's block
      Plan + investigation type           task bound to Perimeter Firewall, Remediate
-     exploited_vulnerability             and Verify to PatchBot; the type carries
-                                         the plan
+     exploited_vulnerability             (patch servers) and Verify (get change
+                                         status, then apply change) to PatchBot;
+                                         the type carries the plan
   6. enable the detection and the        PatchBot - Active Exploitation of Known
      resolve search                      Vulnerability - Rule, PatchBot - ES -
                                          Resolve Verified Investigations
@@ -100,7 +101,8 @@ def parse_args(argv):
     p.add_argument('--es-only', action='store_true', help='steps 5-9 only')
     p.add_argument('--soar-action-ids', default='',
                    help='SOAR app_action ids for the plan on ES 8.8 when SOAR is reached through the ES pairing '
-                        'proxy, which does not return them: "patch servers=<id>,get change status=<id>"')
+                        'proxy, which does not return them: "block ip=<id>,patch servers=<id>,get change '
+                        'status=<id>,apply change=<id>"')
     p.add_argument('--out', help='write the HEC URL and token to this file (mode 0600)')
     p.add_argument('--dry-run', action='store_true', help='print every write instead of making it')
     return p.parse_args(argv)

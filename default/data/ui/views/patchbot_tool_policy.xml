@@ -1,10 +1,10 @@
 <dashboard version="2" theme="dark">
     <label>Tool-Call Policy</label>
-    <description>Agent Observability Controls verdicts on every PatchBot tool call: verdicts over time, denies by control, the role and tool grid, fail-closed calls, steer messages and the latest denies</description>
+    <description>The Agent Observability Controls verdict on every PatchBot tool call</description>
     <definition><![CDATA[
 {
     "title": "Tool-Call Policy",
-    "description": "Agent Observability Controls verdicts on every PatchBot tool call: verdicts over time, denies by control, the role and tool grid, fail-closed calls, steer messages and the latest denies",
+    "description": "The Agent Observability Controls verdict on every PatchBot tool call",
     "dataSources": {
         "ds_calls": {
             "type": "ds.search",
@@ -108,7 +108,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## Tool-Call Policy\nEvery PatchBot tool call goes to the Agent Observability Controls with the initiator's role, the target and the change it runs under, and comes back allow, deny, steer, observe or error. enforced = true means a deny actually stopped the call; fail_closed = true means the Controls could not answer and PatchBot refused the call."
+                "markdown": "## Tool-Call Policy\nThe Agent Observability Controls judge every PatchBot tool call and answer allow, deny, steer, observe or error."
             }
         },
         "viz_kpi_calls": {
@@ -251,7 +251,7 @@
         "viz_by_control": {
             "type": "splunk.bar",
             "title": "Denies by control",
-            "description": "The controls that denied each denied call: a matched control counts only when its own decision was deny, so observe-all-patches never shows here (a call can be denied by more than one)",
+            "description": "Which controls denied calls; one call can be denied by several",
             "dataSources": {
                 "primary": "ds_by_control"
             },
@@ -278,7 +278,7 @@
         "viz_grid": {
             "type": "splunk.table",
             "title": "Role and tool grid",
-            "description": "Calls that ran (allow or observe: an observed call runs and is recorded) and calls denied, per initiator role (rows) and tool (columns); other = steer, or error (the check could not run)",
+            "description": "Calls per role and tool: ran, denied, or other (steer or error)",
             "dataSources": {
                 "primary": "ds_grid"
             },
@@ -301,7 +301,7 @@
         "viz_failclosed": {
             "type": "splunk.table",
             "title": "Fail-closed calls",
-            "description": "Calls PatchBot refused because the Controls server could not answer",
+            "description": "Calls PatchBot refused because the Agent Observability Controls could not answer",
             "dataSources": {
                 "primary": "ds_failclosed"
             },
@@ -324,7 +324,7 @@
         "viz_steer": {
             "type": "splunk.table",
             "title": "Steer messages",
-            "description": "What the Controls told PatchBot to do instead, by message",
+            "description": "What the Agent Observability Controls told PatchBot to do instead",
             "dataSources": {
                 "primary": "ds_steer"
             },
@@ -347,7 +347,7 @@
         "viz_latest_denies": {
             "type": "splunk.table",
             "title": "Latest denies",
-            "description": "The 100 newest denied calls; deny_reason is the control's own text",
+            "description": "The 100 newest denied calls; enforced means the deny stopped the call",
             "dataSources": {
                 "primary": "ds_latest_denies"
             },

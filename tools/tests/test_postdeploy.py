@@ -49,9 +49,10 @@ def without_times(obj):
 class FakeStack(object):
     """splunkd (:8089) and SOAR behind one http_request double."""
 
-    def __init__(self, type_exists=False, mc_version=None, proxy=False):
+    def __init__(self, type_exists=False, mc_version=None, proxy=False, old_connector=False):
         self.mc_version = mc_version   # Mission Control version; None: not readable (the legacy plan format)
         self.proxy = proxy             # serve Mission Control's SOAR pairing proxy (v1/soar/...)
+        self.old_connector = old_connector   # SOAR still runs the PatchBot connector 1.0.1: no apply change
         self.calls = []
         self.kv = {}
         self.index = False
@@ -95,6 +96,8 @@ class FakeStack(object):
                                                  {'id': 42, 'name': 'perimeter_firewall'}]})
             if route in ('app/301', 'app/302'):   # ES 8.8: names only, never the app_action ids
                 names = steps.SOAR_ACTIONS if route == 'app/301' else steps.FIREWALL_ACTIONS
+                if self.old_connector:
+                    names = [a for a in names if a != 'apply change']
                 return 200, json.dumps({'_pretty_actions': [{'name': a, 'description': '', 'display_name': a}
                                                             for a in names]})
             return 404, '{}'
@@ -193,7 +196,10 @@ class FakeStack(object):
                         (2803, 'unblock ip', 'correct'))
             else:
                 rows = ((2793, 'test connectivity', 'test'), (2794, 'patch servers', 'correct'),
-                        (2795, 'get change status', 'investigate'), (2796, 'scan toolchain', 'investigate'))
+                        (2795, 'get change status', 'investigate'), (2796, 'scan toolchain', 'investigate'),
+                        (2797, 'apply change', 'correct'))
+                if self.old_connector:
+                    rows = rows[:4]
             return 200, json.dumps({'data': [{'id': i, 'action': a, 'type': t} for i, a, t in rows]})
         return 404, '{}'
 
@@ -250,12 +256,29 @@ class PostdeployTests(unittest.TestCase):
         self.assertTrue(all(p['id'] for p in plan['phases']), 'every phase has an id (ES 8.8 needs it)')
         self.assertTrue(all(t['id'] and t['status'] == 'Pending' for _, t in steps.iter_tasks(plan)))
         self.assertIn('format - URL-encoded, actions by name (Mission Control version unknown)', output)
-        self.assertEqual(plan['phases'][2]['tasks'][0]['suggestions']['actions'][0]['action'], 'get change status')
+        # Verify: get change status reads the approval, then apply change patches under it (2.0.15)
+        verify = plan['phases'][2]['tasks'][0]
+        self.assertEqual(verify['name'], 'Get the production change approved')
+        self.assertEqual([(a['name'], a['action'], a['type'], a['app_id'], a['asset'], a['parameters'])
+                          for a in verify['suggestions']['actions']],
+                         [('Get change status (PatchBot)', 'get change status', 'investigate', 301, 41, [{}]),
+                          ('Apply change (PatchBot)', 'apply change', 'correct', 301, 41,
+                           [{'reason': 'Exploited Vulnerability Response Plan: Verify'}])])
+        self.assertIn('bound 4 task action(s)', output)
         block = plan['phases'][0]['tasks'][1]['suggestions']['actions']
         self.assertEqual([(a['name'], a['action'], a['type'], a['app_id'], a['asset'], a['parameters']) for a in block],
                          [('Block IP (Perimeter Firewall)', 'block ip', 'contain', 302, 42,
                            [{'reason': 'Exploited Vulnerability Response Plan: Contain'}])])
         self.assertEqual(plan['phases'][0]['tasks'][0]['suggestions']['actions'], [], 'the scope task stays a read')
+        # The plan text has one home, the seed JSON: what step 5 writes is that text, task for task (2.0.15: the
+        # Review task's two short paragraphs, with no Cisco MCP Scanner refusal and no scan toolchain).
+        seed = steps.load_plan()
+        self.assertEqual([(t['name'], t['description']) for _, t in steps.iter_tasks(plan)],
+                         [(t['name'], t['description']) for _, t in steps.iter_tasks(seed)])
+        review = plan['phases'][1]['tasks'][1]
+        self.assertEqual(review['name'], 'Review denied and refused calls')
+        self.assertTrue(review['description'].endswith('means the wrong operator was named.'), review['description'])
+        self.assertNotRegex(json.dumps(plan), r'(?i)toolchain|HTTP 409')
         self.assertIn('Contain', fake.kv[PLAN_KEY]['phases'][0]['name'])
         self.assertIn('%20', fake.kv[PLAN_KEY]['phases'][0]['tasks'][0]['name'], 'strings are URL-encoded')
         template_id = plan['template_id']
@@ -276,6 +299,10 @@ class PostdeployTests(unittest.TestCase):
         self.assertEqual(sorted(mine['actions_policy']), sorted(steps.SOAR_ACTIONS))
         self.assertTrue(all(p == {'prompt': {'required': True}} for p in mine['actions_policy'].values()))
         self.assertTrue(all(mine['actions_ai_triage_status'][a] for a in steps.SOAR_ACTIONS))
+        # apply change asks for approval like the others: it patches production (2.0.15)
+        self.assertIn('apply change', steps.SOAR_ACTIONS)
+        self.assertEqual(mine['actions_policy']['apply change'], {'prompt': {'required': True}})
+        self.assertIn('5 of 5 action(s) on "Ask for approval"', output)
         firewall = fake.connectors['302']
         self.assertEqual((firewall['is_ai_triage_enabled'], firewall['default_asset_id']), (True, '42'))
         self.assertEqual(sorted(firewall['actions_policy']), sorted(steps.FIREWALL_ACTIONS))
@@ -339,7 +366,12 @@ class PostdeployTests(unittest.TestCase):
         self.assertEqual({k: remediate[k] for k in ('action', 'type', 'name', 'app_id', 'asset', 'last_job_id')},
                          {'action': '2794', 'type': 'patch servers', 'name': 'patch servers - PatchBot',
                           'app_id': 301, 'asset': 41, 'last_job_id': 0})
-        self.assertEqual(plan['phases'][2]['tasks'][0]['suggestions']['actions'][0]['action'], '2795')
+        verify = plan['phases'][2]['tasks'][0]['suggestions']['actions']
+        self.assertEqual([(a['action'], a['type'], a['name'], a['app_id'], a['asset'], a['last_job_id']) for a in verify],
+                         [('2795', 'get change status', 'get change status - PatchBot', 301, 41, 0),
+                          ('2797', 'apply change', 'apply change - PatchBot', 301, 41, 0)])
+        self.assertEqual(verify[1]['parameters'], [{'reason': 'Exploited Vulnerability Response Plan: Verify'}])
+        self.assertEqual(len(set(a['id'] for a in verify)), 2, 'each action has its own stable id')
         ids = [p['id'] for p in plan['phases']] + [t['id'] for _, t in steps.iter_tasks(plan)]
         run_main(fake, *ARGS)
         again = fake.kv[PLAN_KEY]
@@ -354,15 +386,60 @@ class PostdeployTests(unittest.TestCase):
         self.assertIn('SOAR    : via the ES pairing proxy', output)
         self.assertIn('no SOAR action id', output)
         self.assertEqual(fake.kv[PLAN_KEY]['phases'][1]['tasks'][0]['suggestions']['actions'], [])
+        # Without apply change's id the Verify task keeps get change status only, and the gap is reported.
         code, output = run_main(fake, '--stack', ARGS[1], '--es-only', '--soar-action-ids',
                                 'patch servers=2794, get change status=2795, block ip=2802', env=no_soar)
+        self.assertEqual(output.count('no SOAR action id'), 2, 'the row, and again in the summary')
+        self.assertIn('-> apply change - no SOAR action id', output)
+        self.assertIn('--soar-action-ids "apply change=<id>"', output)
+        self.assertEqual([a['type'] for a in fake.kv[PLAN_KEY]['phases'][2]['tasks'][0]['suggestions']['actions']],
+                         ['get change status'])
+        code, output = run_main(fake, '--stack', ARGS[1], '--es-only', '--soar-action-ids',
+                                'patch servers=2794, get change status=2795, block ip=2802, apply change=2797',
+                                env=no_soar)
         self.assertNotIn('no SOAR action id', output)
+        verify = fake.kv[PLAN_KEY]['phases'][2]['tasks'][0]['suggestions']['actions']
+        self.assertEqual([(a['action'], a['type'], a['name']) for a in verify],
+                         [('2795', 'get change status', 'get change status - PatchBot'),
+                          ('2797', 'apply change', 'apply change - PatchBot')])
         remediate = fake.kv[PLAN_KEY]['phases'][1]['tasks'][0]['suggestions']['actions'][0]
         self.assertEqual((remediate['action'], remediate['type'], remediate['app_id'], remediate['asset']),
                          ('2794', 'patch servers', 301, 41))
         block = fake.kv[PLAN_KEY]['phases'][0]['tasks'][1]['suggestions']['actions'][0]
         self.assertEqual((block['action'], block['type'], block['name'], block['app_id'], block['asset']),
                          ('2802', 'block ip', 'block ip - Perimeter Firewall', 302, 42))
+
+    def test_a_stack_on_the_1_0_1_connector_cannot_bind_apply_change(self):
+        """A stack set up before 2.0.15 runs the PatchBot connector 1.0.1, which has no apply change. Reseeding
+        the plan there says so and leaves the Verify task with get change status only; after the connector
+        upgrade (1.1.0) the same run binds both."""
+        fake, no_soar = FakeStack(mc_version='6.8.0', proxy=True, old_connector=True), {'SOAR_AUTH_TOKEN': ''}
+        ids = 'patch servers=2794, get change status=2795, block ip=2802, apply change=2797'
+        code, output = run_main(fake, '--stack', ARGS[1], '--es-only', '--soar-action-ids', ids, env=no_soar)
+        self.assertEqual(code, 1, output)
+        self.assertIn('"Get the production change approved" -> apply change - action not offered by the PatchBot app',
+                      output)
+        verify = fake.kv[PLAN_KEY]['phases'][2]['tasks'][0]
+        self.assertEqual([a['type'] for a in verify['suggestions']['actions']], ['get change status'])
+        self.assertIn('apply change', verify['description'], 'the plan text is 2.0.15 either way')
+        fake.old_connector = False
+        code, output = run_main(fake, '--stack', ARGS[1], '--es-only', '--soar-action-ids', ids, env=no_soar)
+        self.assertNotIn('not offered', output)
+        self.assertEqual([a['type'] for a in fake.kv[PLAN_KEY]['phases'][2]['tasks'][0]['suggestions']['actions']],
+                         ['get change status', 'apply change'])
+
+    def test_a_1_0_1_connector_is_upgraded_over_soar_rest(self):
+        """With a SOAR credential step 4 installs the committed 1.1.0 package over an older app, so apply change
+        is there before step 5 binds it and step 8 puts it on "Ask for approval"."""
+        fake = FakeStack(mc_version='6.8.0')
+        fake.soar_apps['PatchBot'] = {'id': 301, 'name': 'PatchBot', 'app_version': '1.0.1'}
+        code, output = run_main(fake, *ARGS)
+        self.assertIn('4. SOAR app PatchBot - installed v1.1.0 (id 301)', output)
+        self.assertEqual(steps.soar_app_version(), '1.1.0')
+        self.assertIn(('POST', '/rest/app'), [(c[0], c[2]) for c in fake.writes()])
+        self.assertEqual(fake.soar_apps['PatchBot']['app_version'], '1.1.0')
+        self.assertEqual([a['type'] for a in fake.kv[PLAN_KEY]['phases'][2]['tasks'][0]['suggestions']['actions']],
+                         ['get change status', 'apply change'])
 
     def test_es86_plan_is_plain_text_with_actions_by_name(self):
         """ES 8.6.1 (Mission Control 6.6.1, stg-shw-624c43e19acd01, 2026-11-23) shows URL-encoded plan text
@@ -381,7 +458,8 @@ class PostdeployTests(unittest.TestCase):
         self.assertEqual({k: remediate[k] for k in ('action', 'type', 'name', 'app_id', 'asset', 'last_job_id')},
                          {'action': 'patch servers', 'type': 'correct', 'name': 'Patch servers (PatchBot)',
                           'app_id': 301, 'asset': 41, 'last_job_id': None})
-        self.assertEqual(plan['phases'][2]['tasks'][0]['suggestions']['actions'][0]['action'], 'get change status')
+        self.assertEqual([a['action'] for a in plan['phases'][2]['tasks'][0]['suggestions']['actions']],
+                         ['get change status', 'apply change'])
         self.assertTrue(all(p['id'] for p in plan['phases']) and all(t['id'] for _, t in steps.iter_tasks(plan)))
         self.assertEqual(without_times(plan), without_times(steps.decode_plan(legacy.kv[PLAN_KEY])))
 
@@ -416,6 +494,8 @@ class PostdeployTests(unittest.TestCase):
         self.assertTrue(steps.names_encoded(steps.encode_plan(steps.load_plan())))
         self.assertEqual(steps.parse_action_ids('patch servers=2794,get change status = 2795,bad,x=y'),
                          {'patch servers': '2794', 'get change status': '2795'})
+        self.assertEqual(steps.parse_action_ids('apply change=2797, block ip=2802'),
+                         {'apply change': '2797', 'block ip': '2802'})
 
     def test_refuses_without_credentials(self):
         code, output = run_main(FakeStack(), *ARGS, env={'SPLUNK_ADMIN_PASSWORD': ''})

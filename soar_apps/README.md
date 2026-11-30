@@ -6,7 +6,7 @@ connector format, so the apps install on the SOAR instance, not on the Splunk se
 
 | File | What it is |
 |---|---|
-| `patchbot/` | Source of the **PatchBot** connector, 1.0.1 |
+| `patchbot/` | Source of the **PatchBot** connector, 1.1.0 |
 | `patchbot.tgz` | The same app, packaged and ready to upload. Rebuild it with `python3 tools/soar/build.py` (reproducible; `--check` fails when it is stale) |
 | `perimeter_firewall/` | Source of the **Perimeter Firewall** connector, 1.0.0 |
 | `perimeter_firewall.tgz` | The same app, packaged by the same `tools/soar/build.py` |
@@ -21,9 +21,85 @@ automation API (`docs/patchbot-automation-api.md` in the DemoBot repository).
 | Action | Route | What it does |
 |---|---|---|
 | test connectivity | `GET /health` | Checks the URL and both credentials |
-| patch servers | `POST /remediate` | Patches a CVE as the operator. Standard changes (non-production) run at once, and production goes to PatchBot's Change Board as a normal change, which its approval runs. The summary counts patched, awaiting approval, denied, failed and already-fixed servers. A deny is an outcome, not an error |
-| get change status | `GET /changes/{change_id}` | One change: its model, status, approver and per-server outcome |
+| patch servers | `POST /remediate` | Patches a CVE as the operator. The standard change for the non-production servers is applied automatically, and the normal change for production waits for approval on PatchBot's Change Board. The summary counts patched, awaiting approval, denied, failed and already-fixed servers. A deny is an outcome, not an error |
+| get change status | `GET /changes/{change_id}` | One change: its model, status, approver and per-server outcome. Always a read |
+| apply change (1.1.0) | `POST /changes/{change_id}/apply` | Has PatchBot patch the production servers under an approved normal change, each call judged by the Agent Observability Controls. The summary counts patched, denied, failed and already-fixed servers. A change that cannot be applied, such as one that is not approved yet, is an action failure that names its status (HTTP 409) |
 | scan toolchain | `POST /toolchain/scan` | Rescans PatchBot's own MCP servers with the Cisco AI Defense MCP Scanner |
+
+### apply change (1.1.0)
+
+The Change Board's approval only records the decision. Splunk SOAR then tells PatchBot to apply
+the approved change, so the hand-off runs Change Board -> Enterprise Security -> PatchBot and never
+from the Change Board straight to PatchBot (the two will likely be different applications). In the
+response plan's Verify task **Get the production change approved**, get change status reads the
+approval and apply change patches under it. PatchBot acts for the change's requester of record,
+the operator who opened it through patch servers, and looks that user's role up again.
+
+**Parameters.** `change_id` (required, checked like get change status's), and the optional
+`investigation_id`, `finding_id`, `requested_by` and `reason`, with patch servers' rules. With
+none of the optional ones the body is an empty JSON object, and PatchBot uses the IDs the change
+kept from patch servers.
+
+**Output (HTTP 200).** The data is PatchBot's answer plus `"simulated": false`:
+
+- `run_id`, `change_id`, `model`, `approver`, `decided_at`, `summary` (one sentence, also the
+  action's message).
+- `status`: the change's status after the run. `closed` once every server is patched; still
+  `approved` when a call was denied or failed. Run the action again once the cause is fixed.
+- `operator`: `username`, `role`, `role_label` and `source` (`duo_directory` or `role_map` when
+  PatchBot looked the requester up for the run).
+- `results`, one row per server: `server`, `change_id`, `change_model`, `outcome` (`patched`,
+  `denied`, `failed` or `already_fixed`), `verified` and `version_after` (null when nothing was
+  installed). A patched row also carries `version_before`. A denied or failed row carries
+  `reason`, and a denied row `tool` and `control`.
+- `denied`: each denied row again, as `server`, `tool`, `control` and `message`.
+- **A change that is already applied** answers `already_fixed` for every server and runs nothing
+  (no tool call, no event). `run_id` is then null, and `operator` is the requester as the change
+  recorded them, with `"source": "change_record"`: nobody was looked up. That covers a second
+  run, a box that still applies on approval, and a standard change. The action succeeds; its
+  summary has `already_fixed` counted and `run_id` empty.
+
+The action's summary holds `patched`, `denied`, `failed`, `already_fixed`, `change_id`, `status`,
+`approver`, `operator` (the user name), `run_id` and `simulated`.
+
+**Denials.** A deny by a Control is an outcome, not an error: the action succeeds and counts it,
+and the change stays `approved`.
+
+- `deny-patch-outside-role-os`: the requester's role no longer covers the servers.
+- `steer-outside-window`: the call came after the change window. A change's window is the 2 hours
+  after it was opened. An apply run later than that is steered back to the window and reported as
+  `denied`, and the change stays approved.
+
+**Failures.**
+
+- HTTP 409: there is nothing to apply. The action fails with "Change CHG-... cannot be applied
+  (HTTP 409): its status is ..., so PatchBot patched nothing - " followed by PatchBot's reason,
+  and the summary keeps `change_id` and `status`. It is more than "not approved yet": the change
+  is awaiting approval, rejected, withdrawn or still a draft; it is approved but was not opened
+  through patch servers (its requester applies it in PatchBot); or it is closed and a server is
+  vulnerable again after an estate reset or a rollback (run patch servers again, which opens a new
+  change).
+- HTTP 403: the change's requester of record can no longer be identified.
+- HTTP 404: no such change, or a change outside the automation estate. A box whose PatchBot build
+  has no apply route answers 404 too.
+- HTTP 422: a field is too long (PatchBot takes IDs up to 128 characters and a reason up to 500).
+  The message names the field, never its value. patch servers maps it the same way.
+
+**Apply-on-approval.** `PATCHBOT_APPLY_ON_APPROVAL` in the box's `.env` decides what an approval
+does. `true`, the default, is how every box behaved before the apply route: the approval itself
+patches, and apply change then finds every server already fixed. The labs need `false`, set in
+this order, because with it off and no apply change action in the plan an approved normal change
+would never be applied:
+
+1. Deploy the PatchBot build with the setting still on.
+2. Install TA-patchbot 2.0.15, upgrade this connector to 1.1.0 and re-run the post-deploy script,
+   so the plan's Verify task carries apply change.
+3. Only then set `PATCHBOT_APPLY_ON_APPROVAL=false` and restart the box.
+4. Run test connectivity: it must end with "apply on approval off: an approved normal change
+   waits for apply change". (`GET /health` reports `apply_on_approval`; a box that does not report
+   it is older than the apply route.)
+
+### Toolchain
 
 A toolchain server passes when its verdict is `SAFE` or `COMPENSATED`. `COMPENSATED` means every
 scanner finding is on a tool a deny Control refuses for every role, such as PatchOps `run_command`
@@ -42,7 +118,8 @@ Asset fields:
 - `verify_ssl`: default on.
 
 **It is not a simulator.** patch servers changes the box's synthetic estate and its Change Board,
-and every result carries `"simulated": false`. Guard rails, all checked before any HTTP call:
+apply change patches the estate's production servers, and every result carries
+`"simulated": false`. Guard rails, all checked before any HTTP call:
 
 - every ID-like parameter must match a strict pattern: cve, operator, servers, investigation_id,
   finding_id, requested_by and change_id;
@@ -98,5 +175,8 @@ python3 -I -m unittest discover -s tools/tests -p "test_*connector.py" -v
 
 The tests run the connector's real urllib transport against a fake PatchBot automation API on
 127.0.0.1. The fake checks both auth layers and answers every status the API documents (401, 403,
-404, 409, 503 and a redirect). The SOAR runtime is the offline `phantom` shim in
-`tools/tests/phantom_shim`.
+404, 409, 422, 503 and a redirect), for apply change too: 409 with the change's status for each
+reason there is nothing to apply, `already_fixed` rows with a null `run_id` on a second run, and a
+steered call. The SOAR runtime is the offline `phantom` shim in `tools/tests/phantom_shim`. apply
+change follows the route as PatchBot built it (the fake answers with PatchBot's own texts), and it
+has not run against a box yet.

@@ -1,10 +1,10 @@
 <dashboard version="2" theme="dark">
     <label>Agentic Patch Ops</label>
-    <description>Home: one card per Agentic Patch Ops dashboard with a live count, and the scoreboard</description>
+    <description>Scoreboard and one card per dashboard</description>
     <definition><![CDATA[
 {
     "title": "Agentic Patch Ops",
-    "description": "Home: one card per Agentic Patch Ops dashboard with a live count, and the scoreboard",
+    "description": "Scoreboard and one card per dashboard",
     "dataSources": {
         "ds_card_01": {
             "type": "ds.search",
@@ -123,7 +123,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "# Agentic Patch Ops\n\nTA-patchbot reads what PseudoCo Assistant's PatchBot sends over HEC to index patchbot (macro patchbot_index): scanner reports, findings, Change Board changes, synthetic patches, every tool call with its Agent Observability Controls verdict, sessions and estate changes, mapped to CIM Vulnerabilities, Updates, Ticket Management and Authentication. Each card opens a dashboard; the number on the right is that dashboard's own data."
+                "markdown": "# Agentic Patch Ops\n\nWhat PatchBot, PseudoCo's patching agent, sends to Splunk: findings, changes, patches and every tool call with its policy verdict."
             }
         },
         "viz_rect_01": {
@@ -141,7 +141,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## 01 Exposure and Patch Pipeline\nOpen findings by BOD 26-04 timeline and severity, the remediation funnel, time to remediate and resolutions  \n[Open Exposure and Patch Pipeline](/app/TA-patchbot/patchbot_exposure_pipeline)"
+                "markdown": "## 01 Exposure and Patch Pipeline\nEvery finding, from scanner report to verified fix  \n[Open Exposure and Patch Pipeline](/app/TA-patchbot/patchbot_exposure_pipeline)"
             }
         },
         "viz_count_01": {
@@ -173,7 +173,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## 02 Initiators and Roles\nWho started PatchBot, with which role and sign-in (Duo, Duo directory or role map), their Duo groups and denied calls  \n[Open Initiators and Roles](/app/TA-patchbot/patchbot_initiators_roles)"
+                "markdown": "## 02 Initiators and Roles\nWho PatchBot acted for, with which role and sign-in  \n[Open Initiators and Roles](/app/TA-patchbot/patchbot_initiators_roles)"
             }
         },
         "viz_count_02": {
@@ -205,7 +205,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## 03 Tool-Call Policy\nAgent Observability Controls verdicts: denies by control, the role and tool grid, steers and fail-closed calls  \n[Open Tool-Call Policy](/app/TA-patchbot/patchbot_tool_policy)"
+                "markdown": "## 03 Tool-Call Policy\nThe Agent Observability Controls verdict on every tool call  \n[Open Tool-Call Policy](/app/TA-patchbot/patchbot_tool_policy)"
             }
         },
         "viz_count_03": {
@@ -237,7 +237,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## 04 Agent Tool Calls\nEvery tool call PatchBot made: servers, top tools, latency, errors and Cisco AI Defense verdicts  \n[Open Agent Tool Calls](/app/TA-patchbot/patchbot_tool_calls)"
+                "markdown": "## 04 Agent Tool Calls\nEvery tool call PatchBot made, with latency and errors  \n[Open Agent Tool Calls](/app/TA-patchbot/patchbot_tool_calls)"
             }
         },
         "viz_count_04": {
@@ -269,7 +269,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## 05 Change Chain\nOne remediation end to end by finding, change or investigation ID, with a completeness checklist  \n[Open Change Chain](/app/TA-patchbot/patchbot_change_chain)"
+                "markdown": "## 05 Change Chain\nOne remediation replayed end to end  \n[Open Change Chain](/app/TA-patchbot/patchbot_change_chain)"
             }
         },
         "viz_count_05": {
@@ -291,7 +291,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## Scoreboard, last 24h\nHeadline numbers from the PatchBot index. Open the [Exposure and Patch Pipeline](/app/TA-patchbot/patchbot_exposure_pipeline) and the [Tool-Call Policy](/app/TA-patchbot/patchbot_tool_policy) dashboards for the detail behind them."
+                "markdown": "## Scoreboard, last 24h"
             }
         },
         "viz_score_1": {
@@ -375,7 +375,7 @@
         "type": "absolute",
         "options": {
             "width": 1440,
-            "height": 1000,
+            "height": 950,
             "showTitleAndDescription": true,
             "backgroundColor": "#171D21"
         },
@@ -387,7 +387,7 @@
                     "x": 0,
                     "y": 0,
                     "w": 1440,
-                    "h": 100
+                    "h": 80
                 }
             },
             {
@@ -395,7 +395,7 @@
                 "type": "block",
                 "position": {
                     "x": 0,
-                    "y": 110,
+                    "y": 290,
                     "w": 1440,
                     "h": 120
                 }
@@ -405,7 +405,7 @@
                 "type": "block",
                 "position": {
                     "x": 24,
-                    "y": 118,
+                    "y": 298,
                     "w": 1000,
                     "h": 104
                 }
@@ -415,7 +415,7 @@
                 "type": "block",
                 "position": {
                     "x": 1100,
-                    "y": 120,
+                    "y": 300,
                     "w": 320,
                     "h": 100
                 }
@@ -425,7 +425,7 @@
                 "type": "block",
                 "position": {
                     "x": 0,
-                    "y": 240,
+                    "y": 420,
                     "w": 1440,
                     "h": 120
                 }
@@ -435,7 +435,7 @@
                 "type": "block",
                 "position": {
                     "x": 24,
-                    "y": 248,
+                    "y": 428,
                     "w": 1000,
                     "h": 104
                 }
@@ -445,7 +445,7 @@
                 "type": "block",
                 "position": {
                     "x": 1100,
-                    "y": 250,
+                    "y": 430,
                     "w": 320,
                     "h": 100
                 }
@@ -455,7 +455,7 @@
                 "type": "block",
                 "position": {
                     "x": 0,
-                    "y": 370,
+                    "y": 550,
                     "w": 1440,
                     "h": 120
                 }
@@ -465,7 +465,7 @@
                 "type": "block",
                 "position": {
                     "x": 24,
-                    "y": 378,
+                    "y": 558,
                     "w": 1000,
                     "h": 104
                 }
@@ -475,7 +475,7 @@
                 "type": "block",
                 "position": {
                     "x": 1100,
-                    "y": 380,
+                    "y": 560,
                     "w": 320,
                     "h": 100
                 }
@@ -485,7 +485,7 @@
                 "type": "block",
                 "position": {
                     "x": 0,
-                    "y": 500,
+                    "y": 680,
                     "w": 1440,
                     "h": 120
                 }
@@ -495,7 +495,7 @@
                 "type": "block",
                 "position": {
                     "x": 24,
-                    "y": 508,
+                    "y": 688,
                     "w": 1000,
                     "h": 104
                 }
@@ -505,7 +505,7 @@
                 "type": "block",
                 "position": {
                     "x": 1100,
-                    "y": 510,
+                    "y": 690,
                     "w": 320,
                     "h": 100
                 }
@@ -515,7 +515,7 @@
                 "type": "block",
                 "position": {
                     "x": 0,
-                    "y": 630,
+                    "y": 810,
                     "w": 1440,
                     "h": 120
                 }
@@ -525,7 +525,7 @@
                 "type": "block",
                 "position": {
                     "x": 24,
-                    "y": 638,
+                    "y": 818,
                     "w": 1000,
                     "h": 104
                 }
@@ -535,7 +535,7 @@
                 "type": "block",
                 "position": {
                     "x": 1100,
-                    "y": 640,
+                    "y": 820,
                     "w": 320,
                     "h": 100
                 }
@@ -545,9 +545,9 @@
                 "type": "block",
                 "position": {
                     "x": 0,
-                    "y": 770,
+                    "y": 90,
                     "w": 1440,
-                    "h": 70
+                    "h": 50
                 }
             },
             {
@@ -555,7 +555,7 @@
                 "type": "block",
                 "position": {
                     "x": 0,
-                    "y": 850,
+                    "y": 150,
                     "w": 280,
                     "h": 130
                 }
@@ -565,7 +565,7 @@
                 "type": "block",
                 "position": {
                     "x": 288,
-                    "y": 850,
+                    "y": 150,
                     "w": 280,
                     "h": 130
                 }
@@ -575,7 +575,7 @@
                 "type": "block",
                 "position": {
                     "x": 576,
-                    "y": 850,
+                    "y": 150,
                     "w": 280,
                     "h": 130
                 }
@@ -585,7 +585,7 @@
                 "type": "block",
                 "position": {
                     "x": 864,
-                    "y": 850,
+                    "y": 150,
                     "w": 280,
                     "h": 130
                 }
@@ -595,7 +595,7 @@
                 "type": "block",
                 "position": {
                     "x": 1152,
-                    "y": 850,
+                    "y": 150,
                     "w": 280,
                     "h": 130
                 }
