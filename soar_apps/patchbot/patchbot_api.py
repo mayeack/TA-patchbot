@@ -4,10 +4,11 @@ patchbot_api.py - the minimal client behind the "PatchBot" Splunk SOAR
 connector: PatchBot's automation API (DemoBot docs/patchbot-automation-api.md),
 the routes under /api/patchbot/automation on a PseudoCo Assistant box.
 
-    GET  /health               asset test connectivity
-    POST /remediate            patch a CVE on its affected servers
-    GET  /changes/{change_id}  one change and its per-server outcome
-    POST /toolchain/scan       rescan PatchBot's own MCP servers
+    GET  /health                     asset test connectivity
+    POST /remediate                  patch a CVE on its affected servers
+    GET  /changes/{change_id}        one change and its per-server outcome
+    POST /changes/{change_id}/apply  patch under an approved normal change (1.1.0)
+    POST /toolchain/scan             rescan PatchBot's own MCP servers
 
 Auth, both layers on every call: HTTP Basic with the room access key as the
 password (the user name is ignored; this client sends "soar"), and the
@@ -33,7 +34,7 @@ import urllib.request
 API_PREFIX = '/api/patchbot/automation'
 TOKEN_HEADER = 'X-PatchBot-Automation-Token'
 BASIC_USER = 'soar'
-USER_AGENT = 'PatchBot-SOAR-Connector/1.0.0'
+USER_AGENT = 'PatchBot-SOAR-Connector/1.1.0'
 TIMEOUT_SECONDS = 180      # a remediation rescans the toolchain and patches before it answers
 
 
@@ -142,6 +143,12 @@ class PatchBotClient(object):
 
     def change(self, change_id):
         return self.request('GET', '/changes/' + urllib.parse.quote(change_id, safe=''))
+
+    def apply_change(self, change_id, payload=None):
+        """Patch under an approved change. Every body field is optional (investigation_id, finding_id,
+        requested_by, reason), so an empty JSON object is a full request. 409: the change is not approved."""
+        return self.request('POST', '/changes/' + urllib.parse.quote(change_id, safe='') + '/apply',
+                            dict(payload or {}))
 
     def scan_toolchain(self):
         return self.request('POST', '/toolchain/scan', {})

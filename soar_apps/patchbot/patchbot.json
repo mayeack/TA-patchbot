@@ -1,7 +1,7 @@
 {
     "appid": "2f9b178e-edf8-414b-9e6c-a02f248a2b53",
     "name": "PatchBot",
-    "description": "Hands an Enterprise Security exploited-vulnerability response to PatchBot, PseudoCo Assistant's patch agent, through its automation API: patch servers (standard changes run at once, production goes to PatchBot's Change Board), get change status and scan toolchain. PatchBot takes the operator's role from Cisco Duo and every call is judged by the Agent Observability Controls. Not a simulator: results carry simulated=false. Built for the Splunk-first Agentic Patch Ops labs (TA-patchbot 2.0).",
+    "description": "Hands an Enterprise Security exploited-vulnerability response to PatchBot, PseudoCo Assistant's patch agent, through its automation API: patch servers (standard changes are applied automatically; the normal change for production waits for approval on PatchBot's Change Board), get change status, apply change (patches under the approved normal change) and scan toolchain. PatchBot takes the operator's role from Cisco Duo and every call is judged by the Agent Observability Controls. Not a simulator: results carry simulated=false. Built for the Splunk-first Agentic Patch Ops labs (TA-patchbot 2.0).",
     "type": "endpoint",
     "product_vendor": "PseudoCo",
     "product_name": "PatchBot",
@@ -10,8 +10,8 @@
     "package_name": "phantom_patchbot",
     "main_module": "patchbot_connector.py",
     "license": "Copyright (c) 2026 Splunk Inc. Licensed under the Apache License 2.0.",
-    "app_version": "1.0.1",
-    "utctime_updated": "2026-11-19T23:00:00.000000Z",
+    "app_version": "1.1.0",
+    "utctime_updated": "2026-11-30T17:45:00.000000Z",
     "python_version": "3.9, 3.13",
     "min_phantom_version": "6.3.0",
     "fips_compliant": false,
@@ -59,7 +59,7 @@
         {
             "action": "patch servers",
             "identifier": "patch_servers",
-            "description": "Patch a CVE on its affected servers as the named operator: a pre-approved standard change patches and verifies the non-production servers at once, and a normal change for the production servers waits for PatchBot's Change Board (its approval runs those patches on its own). A deny by the Agent Observability Controls is an outcome, counted in the summary",
+            "description": "Patch a CVE on its affected servers as the named operator: the standard change for the non-production servers is applied automatically and verified at once, and the normal change for the production servers waits for approval on PatchBot's Change Board (apply change then patches under it). A deny by the Agent Observability Controls is an outcome, counted in the summary",
             "verbose": "PatchBot first checks its own MCP servers have a clean Cisco AI Defense MCP Scanner verdict (a stale scan is rescanned). A server passes when SAFE or COMPENSATED (every finding is on a tool a deny Control refuses for every role); an unsafe toolchain refuses the job with HTTP 409. It then reads the ES investigation through the Splunk MCP Server when one is named, then opens the changes. The summary counts patched, awaiting approval, denied, failed and already fixed servers.",
             "type": "correct",
             "read_only": false,
@@ -702,6 +702,322 @@
                 "width": 12,
                 "height": 5,
                 "title": "Change"
+            },
+            "versions": "EQ(*)"
+        },
+        {
+            "action": "apply change",
+            "identifier": "apply_change",
+            "description": "Patch the production servers under an approved normal change: Splunk SOAR tells PatchBot to apply it, and the Agent Observability Controls judge each call. A change that is not approved yet fails and names its status (HTTP 409)",
+            "verbose": "The Change Board's approval only records the decision; this action is what patches the production servers. Run get change status first to read the approval. The result names the operator PatchBot acted for, and the summary counts patched, denied, failed and already fixed servers. A deny by the Agent Observability Controls is an outcome, not an error. A change that was already applied answers already_fixed for every server.",
+            "type": "correct",
+            "read_only": false,
+            "parameters": {
+                "change_id": {
+                    "description": "PatchBot change ID of the approved normal change, for example CHG-1007",
+                    "data_type": "string",
+                    "required": true,
+                    "primary": true,
+                    "contains": [
+                        "patchbot change id"
+                    ],
+                    "order": 0
+                },
+                "investigation_id": {
+                    "description": "ES investigation ID (ES-00042) the run is for; PatchBot's events carry it",
+                    "data_type": "string",
+                    "required": false,
+                    "contains": [
+                        "splunk es investigation id"
+                    ],
+                    "order": 1
+                },
+                "finding_id": {
+                    "description": "ES finding ID the run is for",
+                    "data_type": "string",
+                    "required": false,
+                    "contains": [
+                        "splunk es finding id"
+                    ],
+                    "order": 2
+                },
+                "requested_by": {
+                    "description": "Who approved this action in ES; PatchBot's events carry it",
+                    "data_type": "string",
+                    "required": false,
+                    "contains": [
+                        "user name"
+                    ],
+                    "order": 3
+                },
+                "reason": {
+                    "description": "Free-text reason recorded on the run (up to 200 characters)",
+                    "data_type": "string",
+                    "required": false,
+                    "order": 4
+                }
+            },
+            "output": [
+                {
+                    "data_path": "action_result.data.*.run_id",
+                    "data_type": "string",
+                    "column_name": "Run",
+                    "column_order": 0
+                },
+                {
+                    "data_path": "action_result.data.*.change_id",
+                    "data_type": "string",
+                    "contains": [
+                        "patchbot change id"
+                    ],
+                    "column_name": "Change",
+                    "column_order": 1
+                },
+                {
+                    "data_path": "action_result.data.*.status",
+                    "data_type": "string",
+                    "column_name": "Status",
+                    "column_order": 2,
+                    "example_values": [
+                        "approved",
+                        "awaiting_approval",
+                        "rejected",
+                        "withdrawn"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.approver",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ],
+                    "column_name": "Approver",
+                    "column_order": 3
+                },
+                {
+                    "data_path": "action_result.data.*.operator.username",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ],
+                    "column_name": "Operator",
+                    "column_order": 4
+                },
+                {
+                    "data_path": "action_result.data.*.summary",
+                    "data_type": "string",
+                    "column_name": "Summary",
+                    "column_order": 5
+                },
+                {
+                    "data_path": "action_result.data.*.model",
+                    "data_type": "string",
+                    "example_values": [
+                        "normal"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.decided_at",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.operator.role",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.operator.role_label",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.operator.source",
+                    "data_type": "string",
+                    "example_values": [
+                        "duo_directory",
+                        "role_map"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.server",
+                    "data_type": "string",
+                    "contains": [
+                        "host name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.change_id",
+                    "data_type": "string",
+                    "contains": [
+                        "patchbot change id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.change_model",
+                    "data_type": "string",
+                    "example_values": [
+                        "normal"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.outcome",
+                    "data_type": "string",
+                    "example_values": [
+                        "patched",
+                        "denied",
+                        "failed",
+                        "already_fixed"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.verified",
+                    "data_type": "boolean"
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.version_after",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.denied.*.server",
+                    "data_type": "string",
+                    "contains": [
+                        "host name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.denied.*.tool",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.denied.*.control",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.denied.*.message",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.detail",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.simulated",
+                    "data_type": "boolean",
+                    "example_values": [
+                        false
+                    ]
+                },
+                {
+                    "data_path": "action_result.summary.patched",
+                    "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.summary.denied",
+                    "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.summary.failed",
+                    "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.summary.already_fixed",
+                    "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.summary.change_id",
+                    "data_type": "string",
+                    "contains": [
+                        "patchbot change id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.summary.status",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.approver",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.summary.operator",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.summary.run_id",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.simulated",
+                    "data_type": "boolean"
+                },
+                {
+                    "data_path": "action_result.parameter.change_id",
+                    "data_type": "string",
+                    "contains": [
+                        "patchbot change id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.investigation_id",
+                    "data_type": "string",
+                    "contains": [
+                        "splunk es investigation id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.finding_id",
+                    "data_type": "string",
+                    "contains": [
+                        "splunk es finding id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.requested_by",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.reason",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.status",
+                    "data_type": "string",
+                    "example_values": [
+                        "success",
+                        "failed"
+                    ]
+                },
+                {
+                    "data_path": "action_result.message",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "summary.total_objects",
+                    "data_type": "numeric",
+                    "example_values": [
+                        1
+                    ]
+                },
+                {
+                    "data_path": "summary.total_objects_successful",
+                    "data_type": "numeric",
+                    "example_values": [
+                        1
+                    ]
+                }
+            ],
+            "render": {
+                "type": "json",
+                "width": 12,
+                "height": 5,
+                "title": "PatchBot apply change"
             },
             "versions": "EQ(*)"
         },

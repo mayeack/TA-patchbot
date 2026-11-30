@@ -271,9 +271,12 @@ class ProgressTests(unittest.TestCase):
         self.assertTrue(content.startswith(es.PROGRESS_MARKER + ' CVE-2021-41773 for the pseudoco estate: fix verified '
                                            'on 2 of 4 servers in scope (web-dev-01, web-stg-01).'), content)
         for text in ('Not verified yet: web-prod-01, web-prod-02.', 'CHG-1006 (standard), CHG-1007 (normal)',
-                     'Standard changes are applied automatically; normal changes wait for approval',
+                     # 2.0.15: the approval only records the decision; Splunk SOAR's apply change patches.
+                     "Normal changes wait for approval on the Change Board; once approved, Splunk SOAR's apply "
+                     'change action has PatchBot patch under them.',
                      '2026-11-19', 'The investigation stays open'):
             self.assertIn(text, content)
+        self.assertNotRegex(content, r'approval runs|on its own|pre-?approved')
         self.assertEqual(fake.status, 'New', 'a progress row changes no status')
 
     def test_progress_note_is_written_once(self):
@@ -345,7 +348,8 @@ class ProgressTests(unittest.TestCase):
             verified_servers=['web-dev-01', 'rm -rf /'], change_models=['CHG-1006:standard', 'CHG-1007:root', 'x y:normal']))
         self.assertIn('(web-dev-01)', content)
         self.assertIn('CHG-1006 (standard), CHG-1007.', content)
-        self.assertNotIn('normal changes wait', content, 'no normal change survived the filter')
+        self.assertNotIn('Normal changes wait', content, 'no normal change survived the filter')
+        self.assertNotIn('apply change', content)
         for junk in ('rm -rf', 'root', 'x y'):
             self.assertNotIn(junk, content)
 

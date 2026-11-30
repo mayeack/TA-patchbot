@@ -721,15 +721,20 @@ class ExploitAndResolveTests(unittest.TestCase):
         ann = json.loads(st['action.correlationsearch.annotations'])
         self.assertEqual((ann['cve'], ann['mitre_attack']), (['CVE-2021-41773'], ['T1190']))
         steps = json.loads(st['action.notable.param.next_steps'])['data']
-        for name in ('patch servers', 'get change status', 'operator', 'investigation_id',
+        for name in ('patch servers', 'get change status', 'apply change', 'operator', 'investigation_id',
                      'finding_id', 'requested_by', 'block the source address'):
             self.assertIn(name, steps)
+        # 2.0.15: the approval only records the decision; get change status reads it and apply change patches.
+        verify = steps.split('\n4. Verify: ')[1].split('\n5. Close: ')[0]
+        self.assertLess(verify.index('get change status'), verify.index('apply change'))
+        self.assertIn('nobody approves their own request', verify)
+        self.assertNotRegex(steps, r'(?i)pre-?approved|approval runs|on its own|production waits|\bperson\b')
         self.assertEqual(re.findall(r'\n(\d+)\. ', steps), ['1', '2', '3', '4', '5'])
         # 2.0.15: the Cisco MCP Scanner is out of an attendee's sight. The steps no longer send the analyst to
         # scan toolchain on an HTTP 409, and the recommended actions no longer list it (the connector keeps it).
         self.assertNotRegex(steps, r'(?i)toolchain|409|\bMCP\b')
         self.assertEqual(st['action.notable.param.recommended_actions'],
-                         'block ip,patch servers,get change status')
+                         'block ip,patch servers,get change status,apply change')
         self.assertNotIn('by hand', st['action.notable.param.rule_description'])
         self.assertIn('Perimeter Firewall -> block ip', steps)
 
@@ -853,11 +858,27 @@ class ExploitAndResolveTests(unittest.TestCase):
                     self.assertEqual(b['type'], app_actions[b['action']]['type'])
                     for params in b['parameters']:
                         self.assertFalse(set(params) - set(app_actions[b['action']]['parameters']), b['action'])
-                    bindings[(phase['name'], task['name'])] = (b['app_name'], b['action'])
+                    bindings.setdefault((phase['name'], task['name']), []).append((b['app_name'], b['action']))
+        # 2.0.15: Verify carries two actions, in the order the task runs them. get change status reads the
+        # approval (it stays a read); apply change has PatchBot patch under the approved change.
         self.assertEqual(bindings, {
-            ('Contain', 'Block the source address'): ('Perimeter Firewall', 'block ip'),
-            ('Remediate', 'Patch every affected server through PatchBot'): ('PatchBot', 'patch servers'),
-            ('Verify', 'Get the production change approved'): ('PatchBot', 'get change status')})
+            ('Contain', 'Block the source address'): [('Perimeter Firewall', 'block ip')],
+            ('Remediate', 'Patch every affected server through PatchBot'): [('PatchBot', 'patch servers')],
+            ('Verify', 'Get the production change approved'): [('PatchBot', 'get change status'),
+                                                               ('PatchBot', 'apply change')]})
+        verify = plan['phases'][2]['tasks'][0]
+        self.assertEqual(verify['description'],
+                         "A Change Approver approves the normal change for the production servers on PatchBot's "
+                         'Change Board. Nobody approves their own request.\n\n'
+                         'Then run the PatchBot SOAR action get change status with the change ID to read the '
+                         'approval, and apply change with the same change ID so Splunk SOAR has PatchBot patch the '
+                         'production servers under the approved change, each call judged by the Agent Observability '
+                         'Controls.')
+        self.assertNotRegex(json.dumps(plan), r'approval runs|on its own|approve their own change')
+        apply = verify['suggestions']['soar_binding'][1]
+        self.assertEqual((apply['name'], apply['type'], apply['parameters']),
+                         ('Apply change (PatchBot)', 'correct',
+                          [{'reason': 'Exploited Vulnerability Response Plan: Verify'}]))
         # 2.0.15: the Review task is two short paragraphs, and no plan text names the Cisco MCP Scanner, the
         # toolchain refusal (HTTP 409) or scan toolchain: the workshop archived the lab that showed them.
         review = plan['phases'][1]['tasks'][1]

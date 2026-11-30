@@ -6,7 +6,7 @@ connector format, so the apps install on the SOAR instance, not on the Splunk se
 
 | File | What it is |
 |---|---|
-| `patchbot/` | Source of the **PatchBot** connector, 1.0.1 |
+| `patchbot/` | Source of the **PatchBot** connector, 1.1.0 |
 | `patchbot.tgz` | The same app, packaged and ready to upload. Rebuild it with `python3 tools/soar/build.py` (reproducible; `--check` fails when it is stale) |
 | `perimeter_firewall/` | Source of the **Perimeter Firewall** connector, 1.0.0 |
 | `perimeter_firewall.tgz` | The same app, packaged by the same `tools/soar/build.py` |
@@ -21,9 +21,39 @@ automation API (`docs/patchbot-automation-api.md` in the DemoBot repository).
 | Action | Route | What it does |
 |---|---|---|
 | test connectivity | `GET /health` | Checks the URL and both credentials |
-| patch servers | `POST /remediate` | Patches a CVE as the operator. Standard changes (non-production) run at once, and production goes to PatchBot's Change Board as a normal change, which its approval runs. The summary counts patched, awaiting approval, denied, failed and already-fixed servers. A deny is an outcome, not an error |
-| get change status | `GET /changes/{change_id}` | One change: its model, status, approver and per-server outcome |
+| patch servers | `POST /remediate` | Patches a CVE as the operator. The standard change for the non-production servers is applied automatically, and the normal change for production waits for approval on PatchBot's Change Board. The summary counts patched, awaiting approval, denied, failed and already-fixed servers. A deny is an outcome, not an error |
+| get change status | `GET /changes/{change_id}` | One change: its model, status, approver and per-server outcome. Always a read |
+| apply change (1.1.0) | `POST /changes/{change_id}/apply` | Has PatchBot patch the production servers under an approved normal change, each call judged by the Agent Observability Controls. The summary counts patched, denied, failed and already-fixed servers. A change that is not approved yet is an action failure that names its status (HTTP 409) |
 | scan toolchain | `POST /toolchain/scan` | Rescans PatchBot's own MCP servers with the Cisco AI Defense MCP Scanner |
+
+### apply change (1.1.0)
+
+The Change Board's approval only records the decision. Splunk SOAR then tells PatchBot to apply
+the approved change, so the hand-off runs Change Board -> Enterprise Security -> PatchBot and never
+from the Change Board straight to PatchBot (the two will likely be different applications). In the
+response plan's Verify task **Get the production change approved**, get change status reads the
+approval and apply change patches under it.
+
+- Parameters: `change_id` (required, checked like get change status's), and the optional
+  `investigation_id`, `finding_id`, `requested_by` and `reason`, with patch servers' rules. With
+  none of the optional ones the body is an empty JSON object.
+- HTTP 200: the data is PatchBot's answer plus `"simulated": false`: `run_id`, `change_id`,
+  `model`, `status`, `approver`, `decided_at`, `operator`, `results` (per server: `outcome` is
+  `patched`, `denied`, `failed` or `already_fixed`), `denied` and `summary`. The action's summary
+  holds `patched`, `denied`, `failed`, `already_fixed`, `change_id`, `status`, `approver`,
+  `operator`, `run_id` and `simulated`. A deny by a Control is an outcome, not an error. A change
+  that was applied before answers `already_fixed` for every server, so a second run is harmless.
+- HTTP 409: the change is not approved (awaiting approval, rejected or withdrawn). The action fails
+  with "Change CHG-... is not approved yet (HTTP 409): its status is ...", and the summary keeps
+  `change_id` and `status`. Nothing is patched.
+- HTTP 404: no such change. A box whose PatchBot build has no apply route answers 404 too.
+- **The box must run with apply-on-approval off.** `GET /health` reports `apply_on_approval`, and
+  test connectivity ends with "apply on approval off: an approved normal change waits for apply
+  change". With it on, the Change Board still patches by itself when the change is approved, and
+  apply change finds every server already fixed. A box that does not report the setting is older
+  than the apply route.
+
+### Toolchain
 
 A toolchain server passes when its verdict is `SAFE` or `COMPENSATED`. `COMPENSATED` means every
 scanner finding is on a tool a deny Control refuses for every role, such as PatchOps `run_command`
@@ -42,7 +72,8 @@ Asset fields:
 - `verify_ssl`: default on.
 
 **It is not a simulator.** patch servers changes the box's synthetic estate and its Change Board,
-and every result carries `"simulated": false`. Guard rails, all checked before any HTTP call:
+apply change patches the estate's production servers, and every result carries
+`"simulated": false`. Guard rails, all checked before any HTTP call:
 
 - every ID-like parameter must match a strict pattern: cve, operator, servers, investigation_id,
   finding_id, requested_by and change_id;
@@ -98,5 +129,7 @@ python3 -I -m unittest discover -s tools/tests -p "test_*connector.py" -v
 
 The tests run the connector's real urllib transport against a fake PatchBot automation API on
 127.0.0.1. The fake checks both auth layers and answers every status the API documents (401, 403,
-404, 409, 503 and a redirect). The SOAR runtime is the offline `phantom` shim in
-`tools/tests/phantom_shim`.
+404, 409, 503 and a redirect), for apply change too: 409 with the change's status when it is not
+approved, and `already_fixed` rows on a second run. The SOAR runtime is the offline `phantom` shim
+in `tools/tests/phantom_shim`. apply change is coded to the route's contract and has not run
+against a box yet.

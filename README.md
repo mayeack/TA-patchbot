@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 2.0.14  
+Version: 2.0.15  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -30,7 +30,7 @@ knowledge, Enterprise Security content and dashboards:
 | `\| patchbotresolve`: resolves the ES investigation once PatchBot has verified every fix (ES public API) | `bin/`, `lib/splunklib`, `default/commands.conf` |
 | PatchBot Vulnerability Remediation Plan (NIST SP 800-40 Rev. 4 phases) and the Exploited Vulnerability Response Plan (Contain, Remediate, Verify, Close) | `default/data/response_plans/` |
 | Home plus five Dashboard Studio dashboards, and the MCP Toolchain view that is in no menu | `default/data/ui/views/` |
-| PatchBot SOAR connector (patch servers, get change status, scan toolchain). Installs on SOAR; **not in the TA package** | `soar_apps/patchbot/`, `soar_apps/patchbot.tgz` |
+| PatchBot SOAR connector (patch servers, get change status, apply change, scan toolchain). Installs on SOAR; **not in the TA package** | `soar_apps/patchbot/`, `soar_apps/patchbot.tgz` |
 | Post-deploy script and runbook for an ES Premier Splunk Cloud stack. Dev-only, **not in the TA package** | `tools/postdeploy.py`, `tools/es-premier-runbook.md` |
 
 The field contract both sides follow is [docs/data-contract.md](docs/data-contract.md):
@@ -164,14 +164,23 @@ the hands:
    actions are on "Ask for approval". PatchBot takes the operator's role from
    Cisco Duo; the Agent Observability Controls deny a Windows Patch Operator
    on the Linux web servers.
-3. For a Linux Patch Operator the standard-change servers are patched at once
-   and the production servers go to PatchBot's Change Board; the approval
-   runs those patches on its own (**get change status** follows it). Within a
+3. For a Linux Patch Operator the standard change for the non-production
+   servers is applied automatically, and the normal change for the production
+   servers waits for approval on PatchBot's Change Board. Within a
    minute or so of the standard change's verified fixes the investigation
    carries the note **PatchBot: progress**: the servers verified so far
    (web-dev-01, web-stg-01), the servers still waiting, and the changes with
    their change model. Its status does not change.
-4. **PatchBot - ES - Resolve Verified Investigations** runs every minute. When
+4. A Change Approver approves the normal change on the Change Board. The
+   approval only records the decision (2.0.15). The plan's Verify task then
+   runs **get change status**, which reads the approval, and **apply change**,
+   with which Splunk SOAR has PatchBot patch the production servers under the
+   approved change. The hand-off runs Change Board, Enterprise Security,
+   PatchBot, never from the Change Board straight to PatchBot: the two will
+   likely be different applications. The box must run with apply-on-approval
+   off (its `/health` reports `apply_on_approval`, and the connector's test
+   connectivity says so).
+5. **PatchBot - ES - Resolve Verified Investigations** runs every minute. When
    every host with an open report for the estate and CVE (last 7 days) has a
    `verify_patch` call with `check_cve_gone = confident` newer than its last
    reopening, it runs
@@ -186,7 +195,7 @@ the hands:
 |---|---|
 | Detection, resolve search | `default/savedsearches.conf` |
 | `\| patchbotresolve` | `bin/patchbotresolve.py`, `bin/patchbot_es.py`, `lib/splunklib` (SDK 2.1.1) |
-| Exploited Vulnerability Response Plan (Remediate bound to patch servers, Verify to get change status) | `default/data/response_plans/patchbot_exploited_vulnerability.json` |
+| Exploited Vulnerability Response Plan (Contain bound to block ip, Remediate to patch servers, Verify to get change status and then apply change) | `default/data/response_plans/patchbot_exploited_vulnerability.json` |
 | PatchBot SOAR connector | `soar_apps/patchbot/` ([soar_apps/README.md](soar_apps/README.md)) |
 | Perimeter Firewall SOAR connector (the Contain task's block ip) | `soar_apps/perimeter_firewall/` ([soar_apps/README.md](soar_apps/README.md)) |
 | Stack setup | `tools/postdeploy.py`, [tools/es-premier-runbook.md](tools/es-premier-runbook.md) |
@@ -287,7 +296,7 @@ python3 -I -m unittest discover -s tools/tests     # conf, SPL, dashboard, resol
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-<version>.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.7.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.15.tgz --included-tags cloud
 ```
 
 `tools/`, its tests and `soar_apps/` are never in the TA package. The
@@ -309,8 +318,10 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 
 ### v2.0.15 (2026-11-30)
 
-The first three items were built as 2.0.11 on a branch that was never merged,
-and no 2.0.11 release was cut.
+Three changes: the concise dashboards (the first three items, built as 2.0.11
+on a branch that was never merged; no 2.0.11 release was cut), the Cisco MCP
+Scanner out of an attendee's sight (the next five), and a SOAR action that
+applies an approved normal change (the rest).
 
 - CHANGED: the home dashboard opens on the scoreboard. The order is now the
   heading, **Scoreboard, last 24h** with its five tiles, then the five
@@ -361,6 +372,54 @@ and no 2.0.11 release was cut.
 - CHANGED: the exploitation rule's next steps no longer send the analyst to
   scan toolchain after an HTTP 409, and its recommended actions no longer
   list scan toolchain.
+- ADDED: the PatchBot SOAR connector's action **apply change**
+  (`soar_apps/patchbot` 1.1.0, `POST /api/patchbot/automation/changes/{change_id}/apply`).
+  Until now the Change Board's approval ran the production patches by itself.
+  The approval now only records the decision, and Splunk SOAR tells PatchBot
+  to apply the approved change, so the automation flows Change Board,
+  Enterprise Security, PatchBot: the Change Board and PatchBot will likely be
+  different applications. Parameters: `change_id` (required), and the optional
+  `investigation_id`, `finding_id`, `requested_by` and `reason`, checked like
+  patch servers' (an unresolved ES token is refused before any call). The
+  summary holds `patched`, `denied`, `failed`, `already_fixed`, `change_id`,
+  `status`, `approver`, `operator`, `run_id` and `simulated` (false). A deny
+  is an outcome; a change that is not approved yet (HTTP 409) is an action
+  failure that names its status; a change applied before answers
+  `already_fixed`. get change status stays a read. Test connectivity names
+  the box's apply-on-approval setting when `/health` reports it.
+- CHANGED: the Exploited Vulnerability Response Plan's Verify task **Get the
+  production change approved** carries two actions, get change status and then
+  apply change, and its description is two short paragraphs: a Change
+  Approver approves the normal change on the Change Board and nobody approves
+  their own request; then get change status reads the approval and apply
+  change has PatchBot patch the production servers under the approved change,
+  each call judged by the Agent Observability Controls. The exploitation
+  rule's next steps (step 4) say the same and its recommended actions end
+  with apply change; step 3 says the standard change is applied automatically
+  and the normal change waits for approval, instead of "pre-approved".
+- CHANGED: `tools/postdeploy.py` binds apply change in the Verify task like
+  the other plan actions (on ES 8.8 by its SOAR app_action id:
+  `--soar-action-ids "...,apply change=<id>"` through the ES pairing proxy) and
+  step 8 puts it on "Ask for approval" with the connector's other actions. A
+  stack whose SOAR still runs the connector 1.0.1 is told that apply change is
+  not offered, and its Verify task keeps get change status only.
+- CHANGED: the progress note's sentence about change models now reads
+  "Normal changes wait for approval on the Change Board; once approved, Splunk
+  SOAR's apply change action has PatchBot patch under them." It replaces
+  "Standard changes are applied automatically; normal changes wait for
+  approval on PatchBot's Change Board, and the approval runs their patches."
+  A progress note already on an investigation is not written again for the
+  new wording.
+- CHANGED: the patch servers action's description (`patchbot.json`) no longer
+  says "pre-approved" or that the approval runs the patches. Its behaviour is
+  unchanged.
+
+Needs the PatchBot build with the apply route, running with apply-on-approval
+off; with it on, the approval still patches and apply change finds every
+server already fixed. apply change is coded to the route's contract and
+tested against a stub; it has not run against a box or a stack yet. On a stack
+that already runs an earlier 2.0.x, see **Upgrading a stack to 2.0.15** in
+[tools/es-premier-runbook.md](tools/es-premier-runbook.md).
 
 ### v2.0.14 (2026-11-30)
 

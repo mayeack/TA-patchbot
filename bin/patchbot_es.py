@@ -28,10 +28,12 @@ that requires one on closing refuses an end status without it.
 
 A row where only some servers are verified (0 < verified_count < scope_count;
 2.0.8) is a progress row: the standard change has patched and verified the
-non-production servers and production waits for the normal change. It changes
-no status. It adds one note, "PatchBot: progress", naming the servers verified
-so far, the servers still waiting and the changes with their change model, and
-adds it once per set of verified servers:
+non-production servers, and the normal change for production waits for
+approval (once approved, Splunk SOAR's apply change action has PatchBot patch
+under it; 2.0.15). It changes no status. It adds one note, "PatchBot:
+progress", naming the servers verified so far, the servers still waiting and
+the changes with their change model, and adds it once per set of verified
+servers:
 
     POST /servicesNS/nobody/missioncontrol/public/v2/investigations/<id>/notes
          {"title": "PatchBot: progress", "content": "PatchBot progress on ..."}
@@ -240,8 +242,9 @@ def progress_content(row):
     if labels:
         parts.append('Changes: {}.'.format(_listed(labels)))
     if 'normal' in models.values():
-        parts.append('Standard changes are applied automatically; normal changes wait for approval on '
-                     "PatchBot's Change Board, and the approval runs their patches.")
+        # 2.0.15: the approval only records the decision; Splunk SOAR's apply change is what patches.
+        parts.append('Normal changes wait for approval on the Change Board; once approved, Splunk SOAR\'s '
+                     'apply change action has PatchBot patch under them.')
     when = _when(first(row.get('verified_at')))
     if when:
         parts.append('Last verification {} (verify_patch with check_cve_gone = confident).'.format(when))

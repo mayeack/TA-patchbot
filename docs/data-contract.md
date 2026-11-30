@@ -29,6 +29,16 @@ A run started from Splunk SOAR (the PatchBot connector's *patch servers*, PatchB
 carries these on **every** session, tool, change and patch event it writes. TA-patchbot's resolve
 search links the run to the ES investigation through them.
 
+From TA-patchbot 2.0.15 (PatchBot connector 1.1.0) the production patches of a normal change are a
+run started from Splunk SOAR too: *apply change*,
+`POST /api/patchbot/automation/changes/{change_id}/apply`, after the Change Board approval, which
+then only records the decision (the box runs with apply-on-approval off; `/health` reports
+`apply_on_approval`). The events are the same ones the approval's own run wrote, with the same
+fields, so nothing in this contract changes: the run carries the `investigation_id`,
+`es_finding_id` and `requested_by` the action passed. TA-patchbot reads `requested_via` nowhere
+(no search, detection or dashboard keys on it), so the value an apply change run carries is
+PatchBot's to choose.
+
 | Field | Example |
 |---|---|
 | `investigation_id` | the ES investigation the SOAR action named (`ES-00042` or its GUID); empty when none |

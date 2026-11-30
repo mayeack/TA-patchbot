@@ -69,7 +69,9 @@ SOAR_APP_SRC = os.path.join(REPO, 'soar_apps', 'patchbot')
 SOAR_APP_TGZ = os.path.join(REPO, 'soar_apps', 'patchbot.tgz')
 SOAR_APP_NAME = 'PatchBot'
 SOAR_ASSET_NAME = 'patchbot'
-SOAR_ACTIONS = ('test connectivity', 'patch servers', 'get change status', 'scan toolchain')
+# Every action of the PatchBot connector (1.1.0 adds apply change): step 8 puts each on "Ask for approval", and
+# the plan binds patch servers (Remediate), then get change status and apply change (Verify).
+SOAR_ACTIONS = ('test connectivity', 'patch servers', 'get change status', 'apply change', 'scan toolchain')
 FIREWALL_APP_SRC = os.path.join(REPO, 'soar_apps', 'perimeter_firewall')
 FIREWALL_APP_TGZ = os.path.join(REPO, 'soar_apps', 'perimeter_firewall.tgz')
 FIREWALL_APP_NAME = 'Perimeter Firewall'
@@ -80,7 +82,8 @@ FIREWALL_ACTIONS = ('test connectivity', 'block ip', 'unblock ip')
 PATCHBOT_SPEC = {'key': 'patchbot', 'name': SOAR_APP_NAME, 'asset': SOAR_ASSET_NAME, 'src': SOAR_APP_SRC,
                  'tgz': SOAR_APP_TGZ, 'actions': SOAR_ACTIONS, 'tags': ['patchbot', 'workshop'],
                  'about': ('PatchBot automation API on {} (TA-patchbot 2.0, Splunk-first Agentic Patch Ops). '
-                           'NOT simulated: patch servers patches the box\'s estate. Created by tools/postdeploy.py.')}
+                           'NOT simulated: patch servers and apply change patch the box\'s estate. Created by '
+                           'tools/postdeploy.py.')}
 FIREWALL_SPEC = {'key': 'perimeter_firewall', 'name': FIREWALL_APP_NAME, 'asset': FIREWALL_ASSET_NAME,
                  'src': FIREWALL_APP_SRC, 'tgz': FIREWALL_APP_TGZ, 'actions': FIREWALL_ACTIONS,
                  'tags': ['patchbot', 'workshop', 'firewall'],
@@ -584,7 +587,9 @@ def step_soar_asset(soar, rep, app, base_url, access_key, automation_token, veri
 
 def step_soar_smoke(soar, rep, app, asset, label='4. SOAR smoke test'):
     """test connectivity on a scratch container: read-only, it proves the asset's
-    URL and both credentials. Never runs patch servers or block ip."""
+    URL and both credentials, and PatchBot's answer says whether the box applies a
+    normal change on approval (it must not: apply change does). Never runs patch
+    servers, apply change or block ip."""
     if soar.dry_run:
         rep.ok(label, 'dry-run: would run test connectivity on a scratch container')
         return
@@ -689,7 +694,7 @@ def names_encoded(plan):
 
 
 def parse_action_ids(text):
-    """'patch servers=2794,get change status=2795' -> {'patch servers': '2794', ...}."""
+    """'patch servers=2794,get change status=2795,apply change=2797' -> {'patch servers': '2794', ...}."""
     out = {}
     for part in (text or '').split(','):
         name, sep, value = part.partition('=')
