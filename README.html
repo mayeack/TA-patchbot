@@ -54,7 +54,7 @@ th { background: var(--thead); font-weight: 620; }
 <main>
 <h1 id="ta-patchbot">TA-patchbot</h1>
 <p><strong>Splunk Technology Add-on for PseudoCo Assistant's PatchBot</strong></p>
-<p>Version: 2.0.8<br />
+<p>Version: 2.0.10<br />
 Author: Splunk AI Governance Team<br />
 License: Apache 2.0</p>
 <hr />
@@ -418,6 +418,18 @@ SOAR app and asset. Mission Control answers <code>DELETE</code> on an investigat
 with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV record
 (<code>mc_incident_types</code>) by hand if needed.</p>
 <h2 id="changelog">Changelog</h2>
+<h3 id="v2010-2026-11-29">v2.0.10 (2026-11-29)</h3>
+<ul>
+<li>CHANGED: the Exploited Vulnerability Response Plan's task text. The
+  Remediate task <strong>Patch every affected server through PatchBot</strong> now holds
+  the Lab 3 example prompts for the ES Security Assistant, first as
+  ravi.patel (a Windows Patch Operator, denied) and then as dana.lee (a
+  Linux Patch Operator), so attendees can copy them from the plan. The two
+  Contain tasks, which are done outside the lab, are shorter. The block
+  task still requires its note and still tells the agent not to report
+  containment as done. Plan text only: <code>tools/postdeploy.py</code> writes it to
+  <code>mc_response_templates</code>. The app runtime is unchanged.</li>
+</ul>
 <h3 id="v208-2026-11-29">v2.0.8 (2026-11-29)</h3>
 <ul>
 <li>ADDED: a progress note on the ES investigation before it resolves. Until

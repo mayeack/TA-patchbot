@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 2.0.8  
+Version: 2.0.10  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -281,6 +281,18 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 (`mc_incident_types`) by hand if needed.
 
 ## Changelog
+
+### v2.0.10 (2026-11-29)
+
+- CHANGED: the Exploited Vulnerability Response Plan's task text. The
+  Remediate task **Patch every affected server through PatchBot** now holds
+  the Lab 3 example prompts for the ES Security Assistant, first as
+  ravi.patel (a Windows Patch Operator, denied) and then as dana.lee (a
+  Linux Patch Operator), so attendees can copy them from the plan. The two
+  Contain tasks, which are done outside the lab, are shorter. The block
+  task still requires its note and still tells the agent not to report
+  containment as done. Plan text only: `tools/postdeploy.py` writes it to
+  `mc_response_templates`. The app runtime is unchanged.
 
 ### v2.0.8 (2026-11-29)
 
