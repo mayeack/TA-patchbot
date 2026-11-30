@@ -640,7 +640,11 @@ class ExploitAndResolveTests(unittest.TestCase):
         for needle in ('tool_name=="verify_patch"', 'lower(check_cve_gone)=="confident"', 'd_gone>d_open',
                        'verified_count>=scope_count', 'verified_at>=relative_time(now(), "-24h")',
                        'es_finding_id', 'investigation_id', 'event_type="estate_reset"',
-                       'event_type="package_rolled_back"', 'max(d_open, d_reset)'):
+                       'event_type="package_rolled_back"', 'max(d_open, d_reset)',
+                       # 2.0.8: partly verified rows reach the command for the progress note
+                       'verified_count>0', 'values(ok_dest) as verified_servers',
+                       'values(verified_servers) as verified_servers', 'values(chgm) as change_models',
+                       'chg.":".lower(change_model)'):
             self.assertIn(needle, st['search'])
         self.assertNotIn('action.notable', ' '.join(st))
         self.assertEqual(st['alert.track'], '0')

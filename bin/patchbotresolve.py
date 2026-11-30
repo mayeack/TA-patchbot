@@ -2,17 +2,21 @@
 """
 patchbotresolve.py - `| patchbotresolve`: mark the ES investigation (and its
 findings) Resolved for every row of the TA's resolve search, with a note
-naming the changes and servers PatchBot verified.
+naming the changes and servers PatchBot verified. A row where only some
+servers are verified (verified_count < scope_count) gets one progress note
+instead and keeps its status (2.0.8).
 
 Run by the shipped, disabled search "PatchBot - ES - Resolve Verified
 Investigations", which decides in SPL which rows are ready. Each row needs
 investigation_id or es_finding_id (multivalue allowed; the first safe value is
-used) and may carry estate_owner, cve, servers, change_id, scope_count,
+used) and may carry estate_owner, cve, servers, verified_servers, change_id,
+change_models ("<change id>:standard" or ":normal"), scope_count,
 verified_count and verified_at for the note. bin/patchbot_es.py does the work;
 this file only adapts splunklib to its transport and adds the result fields:
 
-  resolve_status  resolved | already_resolved | reopened | dry_run |
-                  not_found | no_target | failed | skipped_limit
+  resolve_status  resolved | already_resolved | reopened | progress_noted |
+                  progress_unchanged | dry_run | not_found | no_target |
+                  failed | skipped_limit
   resolve_detail  what happened, in one line
   resolve_target  the investigation or finding ID written to
   resolve_http    the HTTP status of the last write (or read)

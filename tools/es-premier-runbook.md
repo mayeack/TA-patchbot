@@ -178,7 +178,9 @@ afterwards. It never runs patch servers.
    (`deny-patch-outside-role-os`).
 4. **Linux operator**: the same as `dana.lee`. The summary shows 2 patched (web-dev-01,
    web-stg-01 under the standard change) and 2 awaiting approval (the normal change for
-   web-prod-01 and web-prod-02).
+   web-prod-01 and web-prod-02). Within a minute or so the investigation carries the note
+   **PatchBot: progress** (2.0.8): 2 of 4 servers verified, web-prod-01 and web-prod-02 not
+   verified yet, and the standard and normal changes. Its status does not change.
 5. **Change Board**: a Change Approver (`sam.ortiz`) signs in at `<box>/login/duo` and approves
    the normal change. The HOTP passcode comes from the AI Trust Console's Passcodes page (Change
    approvers). Get it first: Duo must come back within 5 minutes of **Continue with Duo**, or the
@@ -189,7 +191,8 @@ afterwards. It never runs patch servers.
    carries the note **PatchBot: verified fix** naming the changes and the four servers. On ES 8.8
    ES shows the note's title as its first line.
 
-To see what the resolve step would do without writing:
+To see what the resolve step would do without writing (add `verified_servers`,
+`scope_count` and `verified_count` below the scope to see the progress note instead):
 
 ```spl
 | makeresults | eval investigation_id="<ES-000nn>", cve="CVE-2021-41773", estate_owner="pseudoco", servers=split("web-dev-01,web-stg-01,web-prod-01,web-prod-02", ",") | patchbotresolve dry_run=true | table resolve_*
