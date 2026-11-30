@@ -54,7 +54,7 @@ th { background: var(--thead); font-weight: 620; }
 <main>
 <h1 id="ta-patchbot">TA-patchbot</h1>
 <p><strong>Splunk Technology Add-on for PseudoCo Assistant's PatchBot</strong></p>
-<p>Version: 2.0.5<br />
+<p>Version: 2.0.6<br />
 Author: Splunk AI Governance Team<br />
 License: Apache 2.0</p>
 <hr />
@@ -396,7 +396,7 @@ finding ID, change ID or investigation ID.</p>
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-&lt;version&gt;.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.5.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.6.tgz --included-tags cloud
 </code></pre>
 <p><code>tools/</code>, its tests and <code>soar_apps/</code> are never in the TA package. The
 connector tests run the real urllib transport against a fake PatchBot
@@ -411,6 +411,15 @@ SOAR app and asset. Mission Control answers <code>DELETE</code> on an investigat
 with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV record
 (<code>mc_incident_types</code>) by hand if needed.</p>
 <h2 id="changelog">Changelog</h2>
+<h3 id="v206-2026-11-29">v2.0.6 (2026-11-29)</h3>
+<ul>
+<li>CHANGED: the app's display name is now <strong>Agentic Patch Ops</strong>, after the
+  workshop: the Apps menu, the app bar, Uploaded Apps (<code>app.manifest</code> title)
+  and the home dashboard's title. The app ID stays <code>TA-patchbot</code>, so its
+  folder, its URLs (<code>/app/TA-patchbot/...</code>), its saved searches, the AI SOC
+  analyst opt-in key (<code>&lt;rule&gt;+TA-patchbot</code>) and the runbook are unchanged.
+  The SOAR connector keeps its name, PatchBot.</li>
+</ul>
 <h3 id="v205-2026-11-26">v2.0.5 (2026-11-26)</h3>
 <ul>
 <li>CHANGED: Initiators and Roles counts every way a session gets its role. A

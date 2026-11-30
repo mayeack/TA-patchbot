@@ -1,9 +1,9 @@
 <dashboard version="2" theme="dark">
-    <label>PatchBot</label>
+    <label>Agentic Patch Ops</label>
     <description>Home: one card per PatchBot dashboard with a live count, and the scoreboard</description>
     <definition><![CDATA[
 {
-    "title": "PatchBot",
+    "title": "Agentic Patch Ops",
     "description": "Home: one card per PatchBot dashboard with a live count, and the scoreboard",
     "dataSources": {
         "ds_card_01": {
