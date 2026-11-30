@@ -1,10 +1,10 @@
 <dashboard version="2" theme="dark">
     <label>Agentic Patch Ops</label>
-    <description>Home: one card per PatchBot dashboard with a live count, and the scoreboard</description>
+    <description>Home: one card per Agentic Patch Ops dashboard with a live count, and the scoreboard</description>
     <definition><![CDATA[
 {
     "title": "Agentic Patch Ops",
-    "description": "Home: one card per PatchBot dashboard with a live count, and the scoreboard",
+    "description": "Home: one card per Agentic Patch Ops dashboard with a live count, and the scoreboard",
     "dataSources": {
         "ds_card_01": {
             "type": "ds.search",
@@ -123,7 +123,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "# PatchBot\n\nTA-patchbot reads what PseudoCo Assistant's PatchBot sends over HEC to index patchbot (macro patchbot_index): scanner reports, findings, Change Board changes, synthetic patches, every tool call with its Agent Observability Controls verdict, sessions and estate changes, mapped to CIM Vulnerabilities, Updates, Ticket Management and Authentication. Each card opens a dashboard; the number on the right is that dashboard's own data."
+                "markdown": "# Agentic Patch Ops\n\nTA-patchbot reads what PseudoCo Assistant's PatchBot sends over HEC to index patchbot (macro patchbot_index): scanner reports, findings, Change Board changes, synthetic patches, every tool call with its Agent Observability Controls verdict, sessions and estate changes, mapped to CIM Vulnerabilities, Updates, Ticket Management and Authentication. Each card opens a dashboard; the number on the right is that dashboard's own data."
             }
         },
         "viz_rect_01": {

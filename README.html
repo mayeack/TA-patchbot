@@ -54,7 +54,7 @@ th { background: var(--thead); font-weight: 620; }
 <main>
 <h1 id="ta-patchbot">TA-patchbot</h1>
 <p><strong>Splunk Technology Add-on for PseudoCo Assistant's PatchBot</strong></p>
-<p>Version: 2.0.6<br />
+<p>Version: 2.0.7<br />
 Author: Splunk AI Governance Team<br />
 License: Apache 2.0</p>
 <hr />
@@ -396,7 +396,7 @@ finding ID, change ID or investigation ID.</p>
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-&lt;version&gt;.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.6.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.7.tgz --included-tags cloud
 </code></pre>
 <p><code>tools/</code>, its tests and <code>soar_apps/</code> are never in the TA package. The
 connector tests run the real urllib transport against a fake PatchBot
@@ -411,6 +411,15 @@ SOAR app and asset. Mission Control answers <code>DELETE</code> on an investigat
 with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV record
 (<code>mc_incident_types</code>) by hand if needed.</p>
 <h2 id="changelog">Changelog</h2>
+<h3 id="v207-2026-11-29">v2.0.7 (2026-11-29)</h3>
+<ul>
+<li>CHANGED: the home dashboard finishes the rename: its heading and its
+  description now say <strong>Agentic Patch Ops</strong> instead of PatchBot, so the
+  home no longer shows two names one above the other. The text that means
+  the agent ("what PseudoCo Assistant's PatchBot sends", "Every tool call
+  PatchBot made") and the PatchBot index, searches and SOAR connector keep
+  their names.</li>
+</ul>
 <h3 id="v206-2026-11-29">v2.0.6 (2026-11-29)</h3>
 <ul>
 <li>CHANGED: the app's display name is now <strong>Agentic Patch Ops</strong>, after the
