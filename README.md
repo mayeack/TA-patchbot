@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 2.0.12  
+Version: 2.0.13  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -281,6 +281,19 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 (`mc_incident_types`) by hand if needed.
 
 ## Changelog
+
+### v2.0.13 (2026-11-30)
+
+- CHANGED: the Exploited Vulnerability Response Plan's wording, to match
+  the workshop. **Patch every affected server through PatchBot** and its
+  patch servers action now say that standard changes are applied
+  automatically and normal changes wait for approval, instead of
+  "pre-approved" changes and "production waits". **Review denied and
+  refused calls** drops the Cisco AI Defense MCP Scanner refusal (HTTP 409)
+  and "scan toolchain": the lab that showed them is archived. It now tells
+  the analyst to run the patch again as an operator whose role covers the
+  servers' OS. Plan text only: `tools/postdeploy.py` writes it to
+  `mc_response_templates`, and the app runtime is unchanged.
 
 ### v2.0.12 (2026-11-30)
 
