@@ -1,10 +1,10 @@
 <dashboard version="2" theme="dark">
     <label>Agent Tool Calls</label>
-    <description>Every PatchBot tool call: the timeline by tool server, top tools with their verdicts and latency, the error rate, Cisco AI Defense verdicts and the full call list</description>
+    <description>Every tool call PatchBot made, with latency and errors</description>
     <definition><![CDATA[
 {
     "title": "Agent Tool Calls",
-    "description": "Every PatchBot tool call: the timeline by tool server, top tools with their verdicts and latency, the error rate, Cisco AI Defense verdicts and the full call list",
+    "description": "Every tool call PatchBot made, with latency and errors",
     "dataSources": {
         "ds_calls": {
             "type": "ds.search",
@@ -114,7 +114,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## Agent Tool Calls\nEvery tool call PatchBot made, whichever MCP server it went to (patchops, scanner-mcp, splunk-mcp): the Controls verdict, the latency, the Cisco AI Defense verdict on the rendered call and the Agent Observability trace ID. The arguments (args_redacted) stay in the index; this view does not show them."
+                "markdown": "## Agent Tool Calls\nEvery tool call PatchBot made, on any MCP server, with its verdict, latency and errors."
             }
         },
         "viz_kpi_calls": {
@@ -231,7 +231,7 @@
         "viz_error_rate": {
             "type": "splunk.line",
             "title": "Error rate over time",
-            "description": "Share of tool calls with decision error or an error message, per time bucket",
+            "description": "Share of tool calls that ended in an error",
             "dataSources": {
                 "primary": "ds_error_rate"
             },
@@ -281,7 +281,7 @@
         "viz_ai_defense": {
             "type": "splunk.bar",
             "title": "Cisco AI Defense verdicts",
-            "description": "ai_defense_action on the rendered call; none = no AI Defense verdict recorded",
+            "description": "Verdict on each rendered call; none = no verdict recorded",
             "dataSources": {
                 "primary": "ds_ai_defense"
             },
@@ -308,7 +308,7 @@
         "viz_every_call": {
             "type": "splunk.table",
             "title": "Every tool call",
-            "description": "The 500 newest calls, newest first; trace_id is the call's Agent Observability (OTel) trace ID",
+            "description": "The 500 newest calls; trace_id is the Agent Observability trace ID",
             "dataSources": {
                 "primary": "ds_every_call"
             },
@@ -341,7 +341,7 @@
         "viz_mcp_scans": {
             "type": "splunk.table",
             "title": "MCP servers: latest Cisco MCP Scanner verdict",
-            "description": "Each estate owner's MCP servers and the scanner's last verdict on the tool catalogue each one serves (tools/list)",
+            "description": "The scanner's last verdict on each server's tool catalogue",
             "dataSources": {
                 "primary": "ds_mcp_scans"
             },
@@ -354,7 +354,7 @@
         "viz_mcp_connects": {
             "type": "splunk.table",
             "title": "Vendor server connections",
-            "description": "Every attempt to connect the third-party vendor server: refused without a clean scan, or FORCED by the Demo Control",
+            "description": "Each attempt to connect the vendor server: connected, refused or FORCED",
             "dataSources": {
                 "primary": "ds_mcp_connects"
             },

@@ -403,9 +403,11 @@ detection in <code>local/</code>, or add the plan to an investigation by hand.</
 </tr>
 </tbody>
 </table></div>
-<p>All are Dashboard Studio, dark, absolute layout. The five dashboards have a
-time range input (default last 24 hours); the Change Chain also takes a
-finding ID, change ID or investigation ID.</p>
+<p>All are Dashboard Studio, dark, absolute layout. The home opens on the
+scoreboard (five headline numbers, last 24 hours), then one card per
+dashboard. The five dashboards have a time range input (default last 24
+hours); the Change Chain also takes a finding ID, change ID or investigation
+ID, and with none typed it shows the latest remediation in the time range.</p>
 <h2 id="development">Development</h2>
 <pre><code class="language-bash">python3 -I -m unittest discover -s tools/tests     # conf, SPL, dashboard, resolve, connector and post-deploy tests
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
@@ -426,6 +428,32 @@ SOAR app and asset. Mission Control answers <code>DELETE</code> on an investigat
 with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV record
 (<code>mc_incident_types</code>) by hand if needed.</p>
 <h2 id="changelog">Changelog</h2>
+<h3 id="v2015-2026-11-30">v2.0.15 (2026-11-30)</h3>
+<ul>
+<li>CHANGED: the home dashboard opens on the scoreboard. The order is now the
+  heading, <strong>Scoreboard, last 24h</strong> with its five tiles, then the five
+  numbered cards; before, the scoreboard was at the bottom. Only vertical
+  positions moved (the canvas is 950 px tall, was 1000). The searches, the
+  card numbers and counts and the tile titles are unchanged. The Scoreboard
+  title no longer repeats two dashboard links: the cards link to all five.</li>
+<li>CHANGED: shorter text on all six dashboards. Every dashboard description
+  and panel description is now at most 12 words, and the text under a
+  dashboard's heading at most 25, in plain language, with a field name only
+  where a reader needs it to read the panel (<code>duo_directory</code>, <code>trace_id</code>).
+  They say "human", not "person", and name the Agent Observability Controls
+  in full. The Agent Tool Calls heading no longer names the MCP Scanner. On
+  the five dashboards no panel title, input, colour or position changed, and
+  no search except the Change Chain's (next item).</li>
+<li>CHANGED: the Change Chain shows the latest remediation on a first visit.
+  With no ID typed (all three inputs still <code>none</code>) it matched nothing and
+  showed eight "missing" hops. It now starts from the newest event in the
+  time range that carries an <code>investigation_id</code> or, on an event without one,
+  a <code>change_id</code>, exactly as if that ID had been typed. A typed finding,
+  change or investigation ID works as before (wildcards, any case), and a
+  time range with no such event still shows the empty chain.</li>
+</ul>
+<p>The three dashboard changes were built as 2.0.11 on a branch that was never
+merged, and no 2.0.11 release was cut.</p>
 <h3 id="v2014-2026-11-30">v2.0.14 (2026-11-30)</h3>
 <ul>
 <li>ADDED: the <strong>Perimeter Firewall</strong> SOAR connector (<code>soar_apps/perimeter_firewall</code>, 1.0.0:

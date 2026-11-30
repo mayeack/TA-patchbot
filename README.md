@@ -256,9 +256,11 @@ detection in `local/`, or add the plan to an investigation by hand.
 | Agent Tool Calls | `patchbot_tool_calls` |
 | Change Chain | `patchbot_change_chain` |
 
-All are Dashboard Studio, dark, absolute layout. The five dashboards have a
-time range input (default last 24 hours); the Change Chain also takes a
-finding ID, change ID or investigation ID.
+All are Dashboard Studio, dark, absolute layout. The home opens on the
+scoreboard (five headline numbers, last 24 hours), then one card per
+dashboard. The five dashboards have a time range input (default last 24
+hours); the Change Chain also takes a finding ID, change ID or investigation
+ID, and with none typed it shows the latest remediation in the time range.
 
 ## Development
 
@@ -286,6 +288,33 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 (`mc_incident_types`) by hand if needed.
 
 ## Changelog
+
+### v2.0.15 (2026-11-30)
+
+- CHANGED: the home dashboard opens on the scoreboard. The order is now the
+  heading, **Scoreboard, last 24h** with its five tiles, then the five
+  numbered cards; before, the scoreboard was at the bottom. Only vertical
+  positions moved (the canvas is 950 px tall, was 1000). The searches, the
+  card numbers and counts and the tile titles are unchanged. The Scoreboard
+  title no longer repeats two dashboard links: the cards link to all five.
+- CHANGED: shorter text on all six dashboards. Every dashboard description
+  and panel description is now at most 12 words, and the text under a
+  dashboard's heading at most 25, in plain language, with a field name only
+  where a reader needs it to read the panel (`duo_directory`, `trace_id`).
+  They say "human", not "person", and name the Agent Observability Controls
+  in full. The Agent Tool Calls heading no longer names the MCP Scanner. On
+  the five dashboards no panel title, input, colour or position changed, and
+  no search except the Change Chain's (next item).
+- CHANGED: the Change Chain shows the latest remediation on a first visit.
+  With no ID typed (all three inputs still `none`) it matched nothing and
+  showed eight "missing" hops. It now starts from the newest event in the
+  time range that carries an `investigation_id` or, on an event without one,
+  a `change_id`, exactly as if that ID had been typed. A typed finding,
+  change or investigation ID works as before (wildcards, any case), and a
+  time range with no such event still shows the empty chain.
+
+The three dashboard changes were built as 2.0.11 on a branch that was never
+merged, and no 2.0.11 release was cut.
 
 ### v2.0.14 (2026-11-30)
 

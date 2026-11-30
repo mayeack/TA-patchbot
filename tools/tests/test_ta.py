@@ -453,11 +453,15 @@ class DashboardTests(unittest.TestCase):
                          {'time', 'finding_id', 'change_id', 'investigation_id'})
 
     def test_home_cards_and_scoreboard(self):
+        # 2.0.11: the scoreboard sits above the cards (header, Scoreboard title, five tiles, five cards).
         d = studio(HOME)[1]
         viz, pos = d['visualizations'], positions(d)
+        self.assertEqual(pos['viz_header'], {'x': 0, 'y': 0, 'w': 1440, 'h': 80})
+        self.assertEqual(pos['viz_score_title'], {'x': 0, 'y': 90, 'w': 1440, 'h': 50})
         for n, (view, title) in enumerate(DASHBOARDS, 1):
-            key, y = '%02d' % n, 110 + 130 * (n - 1)
+            key, y = '%02d' % n, 290 + 130 * (n - 1)
             self.assertEqual(pos['viz_rect_' + key], {'x': 0, 'y': y, 'w': 1440, 'h': 120})
+            self.assertEqual(pos['viz_md_' + key], {'x': 24, 'y': y + 8, 'w': 1000, 'h': 104})
             self.assertEqual(pos['viz_count_' + key], {'x': 1100, 'y': y + 10, 'w': 320, 'h': 100})
             self.assertEqual(viz['viz_rect_' + key]['options']['fillColor'], '#31373E')
             self.assertEqual(viz['viz_rect_' + key]['options']['rx'], 8)
@@ -466,25 +470,86 @@ class DashboardTests(unittest.TestCase):
             self.assertIn('[Open %s](/app/TA-patchbot/%s)' % (title, view), md)
             self.assertIn('last 24h', viz['viz_count_' + key]['options']['underLabel'])
         self.assertFalse(any(k.startswith('viz_rect_%02d' % (len(DASHBOARDS) + 1)) for k in viz))
-        self.assertTrue(viz['viz_score_title']['options']['markdown'].startswith('## Scoreboard, last 24h'))
+        self.assertEqual(viz['viz_score_title']['options']['markdown'], '## Scoreboard, last 24h')
         scores = sorted(k for k in viz if re.match(r'viz_score_\d$', k))
         self.assertEqual(len(scores), 5)
         titles = [viz[k]['title'] for k in scores]
         self.assertEqual(titles, ['Open KEV findings', 'Median hours to remediate', 'Tool calls denied by policy',
                                   'Prod patches with approval', 'PatchBot sessions'])
-        self.assertEqual(len(set(pos[k]['y'] for k in scores)), 1)
+        self.assertEqual([(pos[k]['x'], pos[k]['y'], pos[k]['w'], pos[k]['h']) for k in scores],
+                         [(288 * i, 150, 280, 130) for i in range(5)])
+        # 10 px between the header, the Scoreboard title, the tiles and each card; 20 px below the last card.
+        rows = [pos['viz_header'], pos['viz_score_title'], pos['viz_score_1']] + \
+               [pos['viz_rect_%02d' % n] for n in range(1, len(DASHBOARDS) + 1)]
+        for above, below in zip(rows, rows[1:]):
+            self.assertEqual(below['y'] - (above['y'] + above['h']), 10)
+        self.assertEqual(d['layout']['options']['height'], rows[-1]['y'] + rows[-1]['h'] + 20)
 
     def test_home_names_the_app(self):
-        # 2.0.6 renamed the app (label, manifest title, home title); 2.0.7 the home's heading and description.
+        # 2.0.6 renamed the app (label, manifest title, home title); 2.0.7 the home's heading; 2.0.11 shortened
+        # the description and the text under the heading.
         root, d = studio(HOME)
         self.assertEqual(root.find('label').text, 'Agentic Patch Ops')
         self.assertEqual(d['title'], 'Agentic Patch Ops')
         for text in (root.find('description').text, d['description']):
-            self.assertEqual(text, 'Home: one card per Agentic Patch Ops dashboard with a live count, and the scoreboard')
+            self.assertEqual(text, 'Scoreboard and one card per dashboard')
         headings = [v['options']['markdown'] for v in d['visualizations'].values()
                     if v.get('type') == 'splunk.markdown' and v['options'].get('markdown', '').startswith('# ')]
         self.assertEqual(len(headings), 1, headings)
         self.assertTrue(headings[0].startswith('# Agentic Patch Ops\n'), headings[0][:40])
+
+    def test_text_is_concise(self):
+        # 2.0.11: a description is at most 12 words and the text under a dashboard's heading at most 25. The
+        # text says "human" (never person or people) and never "pre-approved" or "production waits".
+        def words(text):
+            return [w for w in text.split() if re.search(r'\w', w)]
+
+        for view in views():
+            root, d = studio(view)
+            self.assertEqual(root.find('description').text, d['description'], view)
+            self.assertLessEqual(len(words(d['description'])), 12, view)
+            texts = [d['description']]
+            for name, v in d['visualizations'].items():
+                if 'description' in v:
+                    self.assertTrue(v.get('title'), '%s %s' % (view, name))
+                    self.assertLessEqual(len(words(v['description'])), 12, '%s %s' % (view, name))
+                    texts.append(v['description'])
+                if v['type'] == 'splunk.markdown':
+                    texts.append(v['options']['markdown'])
+            for text in texts:
+                self.assertNotRegex(text, r'(?i)\b(person|people|pre-?approved)\b|production waits', view)
+        for view, title in DASHBOARDS:
+            header = studio(view)[1]['visualizations']['viz_header']['options']['markdown']
+            self.assertTrue(header.startswith('## %s\n' % title), header)
+            self.assertLessEqual(len(words(header.split('\n', 1)[1])), 25, view)
+
+    def test_change_chain_seeds_the_latest_remediation(self):
+        # 2.0.11: with no ID typed (all three inputs still "none") the chain is the newest remediation in the
+        # time range: the events of the latest investigation_id or, on an event without one, change_id.
+        d = studio('patchbot_change_chain')[1]
+        for control in ('input_finding', 'input_change', 'input_investigation'):
+            self.assertEqual(d['inputs'][control]['options']['defaultValue'], 'none')
+        q = d['dataSources']['ds_chain']['options']['query']
+        sub = q[q.index('[ search'):q.index('| fields search ]')]
+        for needle in ('(finding_id=$finding_id|s$ OR change_id=$change_id|s$ OR investigation_id=$investigation_id|s$'
+                       ' OR investigation_id!="" OR change_id!="")',
+                       'typed=if($finding_id|s$=="none" AND $change_id|s$=="none" AND '
+                       '$investigation_id|s$=="none", 0, 1)',
+                       'seed=coalesce(nullif(investigation_id, ""), nullif(change_id, ""))',
+                       # a typed ID keeps the search-term match it always had (wildcards, any case)
+                       '| search typed=0 OR finding_id=$finding_id|s$ OR change_id=$change_id|s$ OR '
+                       'investigation_id=$investigation_id|s$',
+                       '| eventstats latest(seed) as newest_seed',
+                       '| where typed==1 OR investigation_id==newest_seed OR change_id==newest_seed',
+                       '| stats values(k) as k',
+                       '"(finding_id=\\"no-match\\")"'):
+            self.assertIn(needle, sub)
+        self.assertLess(sub.index('| where typed==1'), sub.index('| stats values(k) as k'))
+        for token in ('finding_id', 'change_id', 'investigation_id'):
+            self.assertEqual(q.count('$%s|s$' % token), 3, token)
+            self.assertEqual(q.count('$%s' % token), 3, token)
+        self.assertIn('With none typed, the latest one in the time range shows.',
+                      d['visualizations']['viz_header']['options']['markdown'])
 
     @staticmethod
     def _query(d, key):
