@@ -92,20 +92,6 @@
                 "extend": "ds_calls",
                 "query": "| sort - _time\n| head 500\n| eval time=strftime(_time, \"%Y-%m-%d %H:%M:%S\"), ai_defense_rules=mvjoin(ai_defense_rules, \", \")\n| table time, tool_server, tool_name, decision, latency_ms, ai_defense_action, ai_defense_rules, initiator, dest, error, model, trace_id"
             }
-        },
-        "ds_mcp_scans": {
-            "type": "ds.search",
-            "name": "MCP server scans",
-            "options": {
-                "query": "`patchbot_mcp_scan` event_type=\"mcp_server_scanned\"\n| eval threats=mvjoin(threats, \", \"), unsafe_tools=mvjoin(unsafe_tools, \", \"), analyzers=mvjoin(analyzers_ran, \", \")\n| stats latest(_time) as scanned, latest(is_safe) as is_safe, latest(severity) as severity, latest(threats) as threats, latest(unsafe_tools) as unsafe_tools, latest(analyzers) as analyzers by estate_owner, server\n| eval verdict=if(is_safe==\"true\", \"safe\", \"UNSAFE\"), scanned=strftime(scanned, \"%Y-%m-%d %H:%M\")\n| sort verdict, estate_owner, server\n| table estate_owner, server, verdict, severity, threats, unsafe_tools, analyzers, scanned"
-            }
-        },
-        "ds_mcp_connects": {
-            "type": "ds.search",
-            "name": "Vendor server connections",
-            "options": {
-                "query": "`patchbot_mcp_scan` (event_type=\"mcp_server_connected\" OR event_type=\"mcp_server_connect_refused\")\n| eval decision=case(event_type==\"mcp_server_connect_refused\", \"refused\", forced==\"true\", \"FORCED\", 1=1, \"connected\"), time=strftime(_time, \"%Y-%m-%d %H:%M:%S\")\n| sort - _time\n| table time, estate_owner, initiator, server, decision, reason"
-            }
         }
     },
     "visualizations": {
@@ -317,52 +303,6 @@
                 "count": 10,
                 "headerVisibility": "fixed"
             }
-        },
-        "viz_rect_mcp_scans": {
-            "type": "splunk.rectangle",
-            "options": {
-                "fillColor": "#31373E",
-                "fillOpacity": 1,
-                "rx": 8,
-                "strokeColor": "#31373E",
-                "strokeWidth": 1
-            }
-        },
-        "viz_rect_mcp_connects": {
-            "type": "splunk.rectangle",
-            "options": {
-                "fillColor": "#31373E",
-                "fillOpacity": 1,
-                "rx": 8,
-                "strokeColor": "#31373E",
-                "strokeWidth": 1
-            }
-        },
-        "viz_mcp_scans": {
-            "type": "splunk.table",
-            "title": "MCP servers: latest Cisco MCP Scanner verdict",
-            "description": "The scanner's last verdict on each server's tool catalogue",
-            "dataSources": {
-                "primary": "ds_mcp_scans"
-            },
-            "options": {
-                "backgroundColor": "transparent",
-                "count": 8,
-                "headerVisibility": "fixed"
-            }
-        },
-        "viz_mcp_connects": {
-            "type": "splunk.table",
-            "title": "Vendor server connections",
-            "description": "Each attempt to connect the vendor server: connected, refused or FORCED",
-            "dataSources": {
-                "primary": "ds_mcp_connects"
-            },
-            "options": {
-                "backgroundColor": "transparent",
-                "count": 8,
-                "headerVisibility": "fixed"
-            }
         }
     },
     "inputs": {
@@ -391,7 +331,7 @@
         "type": "absolute",
         "options": {
             "width": 1440,
-            "height": 1680,
+            "height": 1344,
             "showTitleAndDescription": true,
             "backgroundColor": "#171D21"
         },
@@ -554,46 +494,6 @@
                     "y": 906,
                     "w": 1424,
                     "h": 404
-                }
-            },
-            {
-                "item": "viz_rect_mcp_scans",
-                "type": "block",
-                "position": {
-                    "x": 0,
-                    "y": 1334,
-                    "w": 920,
-                    "h": 320
-                }
-            },
-            {
-                "item": "viz_mcp_scans",
-                "type": "block",
-                "position": {
-                    "x": 8,
-                    "y": 1342,
-                    "w": 904,
-                    "h": 304
-                }
-            },
-            {
-                "item": "viz_rect_mcp_connects",
-                "type": "block",
-                "position": {
-                    "x": 936,
-                    "y": 1334,
-                    "w": 504,
-                    "h": 320
-                }
-            },
-            {
-                "item": "viz_mcp_connects",
-                "type": "block",
-                "position": {
-                    "x": 944,
-                    "y": 1342,
-                    "w": 488,
-                    "h": 304
                 }
             }
         ],

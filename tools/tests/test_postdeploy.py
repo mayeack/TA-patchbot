@@ -256,6 +256,15 @@ class PostdeployTests(unittest.TestCase):
                          [('Block IP (Perimeter Firewall)', 'block ip', 'contain', 302, 42,
                            [{'reason': 'Exploited Vulnerability Response Plan: Contain'}])])
         self.assertEqual(plan['phases'][0]['tasks'][0]['suggestions']['actions'], [], 'the scope task stays a read')
+        # The plan text has one home, the seed JSON: what step 5 writes is that text, task for task (2.0.15: the
+        # Review task's two short paragraphs, with no Cisco MCP Scanner refusal and no scan toolchain).
+        seed = steps.load_plan()
+        self.assertEqual([(t['name'], t['description']) for _, t in steps.iter_tasks(plan)],
+                         [(t['name'], t['description']) for _, t in steps.iter_tasks(seed)])
+        review = plan['phases'][1]['tasks'][1]
+        self.assertEqual(review['name'], 'Review denied and refused calls')
+        self.assertTrue(review['description'].endswith('means the wrong operator was named.'), review['description'])
+        self.assertNotRegex(json.dumps(plan), r'(?i)toolchain|HTTP 409')
         self.assertIn('Contain', fake.kv[PLAN_KEY]['phases'][0]['name'])
         self.assertIn('%20', fake.kv[PLAN_KEY]['phases'][0]['tasks'][0]['name'], 'strings are URL-encoded')
         template_id = plan['template_id']

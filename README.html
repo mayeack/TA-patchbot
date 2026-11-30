@@ -104,7 +104,7 @@ knowledge, Enterprise Security content and dashboards:</p>
 <td><code>default/data/response_plans/</code></td>
 </tr>
 <tr>
-<td>Home plus five Dashboard Studio dashboards</td>
+<td>Home plus five Dashboard Studio dashboards, and the MCP Toolchain view that is in no menu</td>
 <td><code>default/data/ui/views/</code></td>
 </tr>
 <tr>
@@ -222,7 +222,7 @@ iseval = 0
 <td>20 on the initiator, once per denied call</td>
 </tr>
 <tr>
-<td>PatchBot - Unsafe MCP Server Connected - Rule</td>
+<td>PatchBot - Unsafe MCP Server Connected - Rule (ships disabled since 2.0.15)</td>
 <td>PatchBot connected the third-party vendor MCP server without a clean Cisco MCP Scanner verdict on its current catalogue (<code>mcp_server_connected</code>, <code>forced = true</code>)</td>
 <td>One per initiator per burst (newest under 5 minutes old, suppressed 10 minutes)</td>
 <td>50 on the initiator</td>
@@ -235,11 +235,16 @@ iseval = 0
 </tr>
 </tbody>
 </table></div>
-<p><strong>The four 1.x rules ship enabled</strong> (<code>disabled = 0</code>): the PatchBot workshop
+<p><strong>The first three rules ship enabled</strong> (<code>disabled = 0</code>): the PatchBot workshop
 needs them live, so an attendee's session reaches an ES finding with no
 enablement step. They are read-only (their only adaptive responses are the ES
 notable and risk actions) and copy no tool arguments or other free text into
 a finding. Turn any of them off in <code>local/savedsearches.conf</code>.</p>
+<p><strong>PatchBot - Unsafe MCP Server Connected - Rule ships disabled since 2.0.15.</strong>
+It shipped enabled from 1.1.0 to 2.0.14, so an upgrade turns it off unless
+<code>local/savedsearches.conf</code> enables it. The workshop archived the
+poisoned-MCP-server lab it belonged to. The rule itself is unchanged: enable it
+in ES (Content management) to bring it back.</p>
 <p><strong>The 2.0 exploitation rule and the resolve search ship disabled.</strong> The rule
 names the investigation type <code>exploited_vulnerability</code>, which a stack does not
 have until <code>tools/postdeploy.py</code> creates it; the resolve search writes to ES.
@@ -401,6 +406,10 @@ detection in <code>local/</code>, or add the plan to an investigation by hand.</
 <td>Change Chain</td>
 <td><code>patchbot_change_chain</code></td>
 </tr>
+<tr>
+<td>MCP Toolchain (in no menu)</td>
+<td><code>patchbot_mcp_toolchain</code></td>
+</tr>
 </tbody>
 </table></div>
 <p>All are Dashboard Studio, dark, absolute layout. The home opens on the
@@ -408,6 +417,16 @@ scoreboard (five headline numbers, last 24 hours), then one card per
 dashboard. The five dashboards have a time range input (default last 24
 hours); the Change Chain also takes a finding ID, change ID or investigation
 ID, and with none typed it shows the latest remediation in the time range.</p>
+<p><strong>MCP Toolchain</strong> holds the two Cisco MCP Scanner panels that were at the foot
+of Agent Tool Calls until 2.0.14: "MCP servers: latest Cisco MCP Scanner
+verdict" and "Vendor server connections". The workshop archived the
+poisoned-MCP-server lab, so the view is out of an attendee's sight: it is not
+in the menu, no home card links to it, and it is not exported to other apps
+(<code>metadata/default.meta</code>), so no Dashboards page outside this app lists it.
+It opens by its address, <code>/app/TA-patchbot/patchbot_mcp_toolchain</code>, and has
+the same time range input. To bring it back, add it to
+<code>default/data/ui/nav/default.xml</code> and delete its stanza in
+<code>metadata/default.meta</code>.</p>
 <h2 id="development">Development</h2>
 <pre><code class="language-bash">python3 -I -m unittest discover -s tools/tests     # conf, SPL, dashboard, resolve, connector and post-deploy tests
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
@@ -429,6 +448,8 @@ with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV
 (<code>mc_incident_types</code>) by hand if needed.</p>
 <h2 id="changelog">Changelog</h2>
 <h3 id="v2015-2026-11-30">v2.0.15 (2026-11-30)</h3>
+<p>The first three items were built as 2.0.11 on a branch that was never merged,
+and no 2.0.11 release was cut.</p>
 <ul>
 <li>CHANGED: the home dashboard opens on the scoreboard. The order is now the
   heading, <strong>Scoreboard, last 24h</strong> with its five tiles, then the five
@@ -441,9 +462,10 @@ with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV
   dashboard's heading at most 25, in plain language, with a field name only
   where a reader needs it to read the panel (<code>duo_directory</code>, <code>trace_id</code>).
   They say "human", not "person", and name the Agent Observability Controls
-  in full. The Agent Tool Calls heading no longer names the MCP Scanner. On
-  the five dashboards no panel title, input, colour or position changed, and
-  no search except the Change Chain's (next item).</li>
+  in full. The Agent Tool Calls heading no longer names the MCP Scanner.
+  Apart from the two MCP panels that moved (below), no panel title, input,
+  colour or position changed on the five dashboards, and no search except the
+  Change Chain's (next item).</li>
 <li>CHANGED: the Change Chain shows the latest remediation on a first visit.
   With no ID typed (all three inputs still <code>none</code>) it matched nothing and
   showed eight "missing" hops. It now starts from the newest event in the
@@ -451,9 +473,34 @@ with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV
   a <code>change_id</code>, exactly as if that ID had been typed. A typed finding,
   change or investigation ID works as before (wildcards, any case), and a
   time range with no such event still shows the empty chain.</li>
+<li>CHANGED: the Cisco MCP Scanner is out of an attendee's sight. The workshop
+  archived its poisoned-MCP-server lab, and the guide, deck and demo no longer
+  mention the scanner. The next four items hide it in the four places the app
+  still showed it. Nothing was deleted, so each is easy to bring back, and
+  PatchBot still scans its MCP servers and sends <code>pseudoco:patchbot:mcp_scan</code>
+  events. Kept as they are: the SOAR connector's scan toolchain action, the
+  <code>patchbot_mcp_scan</code> macro, the <code>mcp_scan</code> sourcetype with its eventtypes and
+  tags, and the <code>toolchain</code> block in the connector's results.</li>
+<li>CHANGED: the panels "MCP servers: latest Cisco MCP Scanner verdict" and
+  "Vendor server connections" moved, with their searches, from Agent Tool
+  Calls to a new view, <strong>MCP Toolchain</strong> (<code>patchbot_mcp_toolchain</code>). It is in
+  no menu, no home card links to it and it is not exported to other apps
+  (<code>metadata/default.meta</code>), so it opens only by its address,
+  <code>/app/TA-patchbot/patchbot_mcp_toolchain</code>. The Agent Tool Calls canvas
+  shrank to what is left on it (1344 px tall, was 1680).</li>
+<li>CHANGED: <strong>PatchBot - Unsafe MCP Server Connected - Rule</strong> ships disabled
+  (<code>disabled = 1</code>; it shipped enabled from 1.1.0 to 2.0.14). An upgrade turns
+  it off unless <code>local/savedsearches.conf</code> enables it. The rule is otherwise
+  unchanged: enable it in ES (Content management) to bring it back.</li>
+<li>CHANGED: the Exploited Vulnerability Response Plan's task <strong>Review denied
+  and refused calls</strong> is two short paragraphs: a deny is an outcome, not an
+  error, and a deny by <code>deny-patch-outside-role-os</code> means the wrong operator
+  was named. Plan text only: <code>tools/postdeploy.py</code> step 5 writes it to
+  <code>mc_response_templates</code>.</li>
+<li>CHANGED: the exploitation rule's next steps no longer send the analyst to
+  scan toolchain after an HTTP 409, and its recommended actions no longer
+  list scan toolchain.</li>
 </ul>
-<p>The three dashboard changes were built as 2.0.11 on a branch that was never
-merged, and no 2.0.11 release was cut.</p>
 <h3 id="v2014-2026-11-30">v2.0.14 (2026-11-30)</h3>
 <ul>
 <li>ADDED: the <strong>Perimeter Firewall</strong> SOAR connector (<code>soar_apps/perimeter_firewall</code>, 1.0.0:

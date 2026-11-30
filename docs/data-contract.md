@@ -220,6 +220,8 @@ no longer counts.
 
 PatchBot hands each MCP server's tool catalogue (its `tools/list`) to Cisco's open-source MCP Scanner (`cisco-ai-mcp-scanner`) in offline `static` mode. An `mcp_tool_finding` is tagged `report` + `vulnerability`: the MCP server is the asset.
 
+The contract is unchanged in TA-patchbot 2.0.15: PatchBot sends these events as before, and the TA keeps the sourcetype, the macro `patchbot_mcp_scan` and both eventtypes. What moved is where the TA shows them, because the workshop archived the poisoned-MCP-server lab: the two panels that read them are on the view MCP Toolchain (`/app/TA-patchbot/patchbot_mcp_toolchain`, in no menu) instead of Agent Tool Calls, and PatchBot - Unsafe MCP Server Connected - Rule, which reads `mcp_server_connected` with `forced = true`, ships disabled.
+
 | Field | Example |
 |---|---|
 | `server`, `server_kind` | `vendor-advisories`, `vendor` (`own` for PatchBot's scanner-mcp, patchops, splunk-mcp); `dest` and `dvc` = `server` |

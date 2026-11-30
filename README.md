@@ -29,7 +29,7 @@ knowledge, Enterprise Security content and dashboards:
 | Five ES correlation searches (four findings, one risk-only rule) and the resolve search | `default/savedsearches.conf` |
 | `\| patchbotresolve`: resolves the ES investigation once PatchBot has verified every fix (ES public API) | `bin/`, `lib/splunklib`, `default/commands.conf` |
 | PatchBot Vulnerability Remediation Plan (NIST SP 800-40 Rev. 4 phases) and the Exploited Vulnerability Response Plan (Contain, Remediate, Verify, Close) | `default/data/response_plans/` |
-| Home plus five Dashboard Studio dashboards | `default/data/ui/views/` |
+| Home plus five Dashboard Studio dashboards, and the MCP Toolchain view that is in no menu | `default/data/ui/views/` |
 | PatchBot SOAR connector (patch servers, get change status, scan toolchain). Installs on SOAR; **not in the TA package** | `soar_apps/patchbot/`, `soar_apps/patchbot.tgz` |
 | Post-deploy script and runbook for an ES Premier Splunk Cloud stack. Dev-only, **not in the TA package** | `tools/postdeploy.py`, `tools/es-premier-runbook.md` |
 
@@ -124,14 +124,20 @@ Every search in the app (rules, plan, dashboards) reads through that macro.
 | PatchBot - Vulnerability Remediation Required - Rule | A critical or high CVE open on an estate (latest scanner report per host, last 24 hours) | One per estate owner and CVE, severity from PatchBot's BOD 26-04 rating, suppressed 24 hours | 60 on each open host |
 | PatchBot - Restricted Tool Attempt - Rule | A denied `run_command` / `stop_service` or a `deny-restricted-tools` match | One per initiator per burst (newest deny under 5 minutes old, suppressed 10 minutes) | 80 on the initiator |
 | PatchBot - Production Patch Without Approval - Rule | An `apply_patch` denied by `deny-prod-without-approved-change` | None (risk only) | 20 on the initiator, once per denied call |
-| PatchBot - Unsafe MCP Server Connected - Rule | PatchBot connected the third-party vendor MCP server without a clean Cisco MCP Scanner verdict on its current catalogue (`mcp_server_connected`, `forced = true`) | One per initiator per burst (newest under 5 minutes old, suppressed 10 minutes) | 50 on the initiator |
+| PatchBot - Unsafe MCP Server Connected - Rule (ships disabled since 2.0.15) | PatchBot connected the third-party vendor MCP server without a clean Cisco MCP Scanner verdict on its current catalogue (`mcp_server_connected`, `forced = true`) | One per initiator per burst (newest under 5 minutes old, suppressed 10 minutes) | 50 on the initiator |
 | PatchBot - Active Exploitation of Known Vulnerability - Rule (2.0) | Path-traversal requests for CVE-2021-41773 answered 200 in the last 15 minutes on a host whose latest PatchBot scanner report still shows the CVE open (same estate) | "Active exploitation of CVE-2021-41773 on &lt;dest&gt;", one per estate, host and source per burst (newest under 5 minutes old, suppressed 10 minutes), investigation type `exploited_vulnerability` | 80 on the host, 60 on the source address |
 
-**The four 1.x rules ship enabled** (`disabled = 0`): the PatchBot workshop
+**The first three rules ship enabled** (`disabled = 0`): the PatchBot workshop
 needs them live, so an attendee's session reaches an ES finding with no
 enablement step. They are read-only (their only adaptive responses are the ES
 notable and risk actions) and copy no tool arguments or other free text into
 a finding. Turn any of them off in `local/savedsearches.conf`.
+
+**PatchBot - Unsafe MCP Server Connected - Rule ships disabled since 2.0.15.**
+It shipped enabled from 1.1.0 to 2.0.14, so an upgrade turns it off unless
+`local/savedsearches.conf` enables it. The workshop archived the
+poisoned-MCP-server lab it belonged to. The rule itself is unchanged: enable it
+in ES (Content management) to bring it back.
 
 **The 2.0 exploitation rule and the resolve search ship disabled.** The rule
 names the investigation type `exploited_vulnerability`, which a stack does not
@@ -255,12 +261,24 @@ detection in `local/`, or add the plan to an investigation by hand.
 | Tool-Call Policy | `patchbot_tool_policy` |
 | Agent Tool Calls | `patchbot_tool_calls` |
 | Change Chain | `patchbot_change_chain` |
+| MCP Toolchain (in no menu) | `patchbot_mcp_toolchain` |
 
 All are Dashboard Studio, dark, absolute layout. The home opens on the
 scoreboard (five headline numbers, last 24 hours), then one card per
 dashboard. The five dashboards have a time range input (default last 24
 hours); the Change Chain also takes a finding ID, change ID or investigation
 ID, and with none typed it shows the latest remediation in the time range.
+
+**MCP Toolchain** holds the two Cisco MCP Scanner panels that were at the foot
+of Agent Tool Calls until 2.0.14: "MCP servers: latest Cisco MCP Scanner
+verdict" and "Vendor server connections". The workshop archived the
+poisoned-MCP-server lab, so the view is out of an attendee's sight: it is not
+in the menu, no home card links to it, and it is not exported to other apps
+(`metadata/default.meta`), so no Dashboards page outside this app lists it.
+It opens by its address, `/app/TA-patchbot/patchbot_mcp_toolchain`, and has
+the same time range input. To bring it back, add it to
+`default/data/ui/nav/default.xml` and delete its stanza in
+`metadata/default.meta`.
 
 ## Development
 
@@ -291,6 +309,9 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 
 ### v2.0.15 (2026-11-30)
 
+The first three items were built as 2.0.11 on a branch that was never merged,
+and no 2.0.11 release was cut.
+
 - CHANGED: the home dashboard opens on the scoreboard. The order is now the
   heading, **Scoreboard, last 24h** with its five tiles, then the five
   numbered cards; before, the scoreboard was at the bottom. Only vertical
@@ -302,9 +323,10 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
   dashboard's heading at most 25, in plain language, with a field name only
   where a reader needs it to read the panel (`duo_directory`, `trace_id`).
   They say "human", not "person", and name the Agent Observability Controls
-  in full. The Agent Tool Calls heading no longer names the MCP Scanner. On
-  the five dashboards no panel title, input, colour or position changed, and
-  no search except the Change Chain's (next item).
+  in full. The Agent Tool Calls heading no longer names the MCP Scanner.
+  Apart from the two MCP panels that moved (below), no panel title, input,
+  colour or position changed on the five dashboards, and no search except the
+  Change Chain's (next item).
 - CHANGED: the Change Chain shows the latest remediation on a first visit.
   With no ID typed (all three inputs still `none`) it matched nothing and
   showed eight "missing" hops. It now starts from the newest event in the
@@ -312,9 +334,33 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
   a `change_id`, exactly as if that ID had been typed. A typed finding,
   change or investigation ID works as before (wildcards, any case), and a
   time range with no such event still shows the empty chain.
-
-The three dashboard changes were built as 2.0.11 on a branch that was never
-merged, and no 2.0.11 release was cut.
+- CHANGED: the Cisco MCP Scanner is out of an attendee's sight. The workshop
+  archived its poisoned-MCP-server lab, and the guide, deck and demo no longer
+  mention the scanner. The next four items hide it in the four places the app
+  still showed it. Nothing was deleted, so each is easy to bring back, and
+  PatchBot still scans its MCP servers and sends `pseudoco:patchbot:mcp_scan`
+  events. Kept as they are: the SOAR connector's scan toolchain action, the
+  `patchbot_mcp_scan` macro, the `mcp_scan` sourcetype with its eventtypes and
+  tags, and the `toolchain` block in the connector's results.
+- CHANGED: the panels "MCP servers: latest Cisco MCP Scanner verdict" and
+  "Vendor server connections" moved, with their searches, from Agent Tool
+  Calls to a new view, **MCP Toolchain** (`patchbot_mcp_toolchain`). It is in
+  no menu, no home card links to it and it is not exported to other apps
+  (`metadata/default.meta`), so it opens only by its address,
+  `/app/TA-patchbot/patchbot_mcp_toolchain`. The Agent Tool Calls canvas
+  shrank to what is left on it (1344 px tall, was 1680).
+- CHANGED: **PatchBot - Unsafe MCP Server Connected - Rule** ships disabled
+  (`disabled = 1`; it shipped enabled from 1.1.0 to 2.0.14). An upgrade turns
+  it off unless `local/savedsearches.conf` enables it. The rule is otherwise
+  unchanged: enable it in ES (Content management) to bring it back.
+- CHANGED: the Exploited Vulnerability Response Plan's task **Review denied
+  and refused calls** is two short paragraphs: a deny is an outcome, not an
+  error, and a deny by `deny-patch-outside-role-os` means the wrong operator
+  was named. Plan text only: `tools/postdeploy.py` step 5 writes it to
+  `mc_response_templates`.
+- CHANGED: the exploitation rule's next steps no longer send the analyst to
+  scan toolchain after an HTTP 409, and its recommended actions no longer
+  list scan toolchain.
 
 ### v2.0.14 (2026-11-30)
 

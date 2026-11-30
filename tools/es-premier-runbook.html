@@ -126,9 +126,10 @@ paired SOAR <code>prd-shw-d070e3c77d469c</code> (8.8.0), expiring 2026-11-22.</p
 </tr>
 </tbody>
 </table></div>
-<p>The two searches ship disabled. The detection names <code>exploited_vulnerability</code>, and ES reports a
-missing type and opens the finding as the default type (no plan) until step 5 has run. The resolve
-search writes to ES.</p>
+<p>The two searches of step 6 ship disabled. The detection names <code>exploited_vulnerability</code>, and ES
+reports a missing type and opens the finding as the default type (no plan) until step 5 has run.
+The resolve search writes to ES. A third search, <strong>PatchBot - Unsafe MCP Server Connected - Rule</strong>,
+ships disabled since 2.0.15 and no step enables it: see <strong>Out of sight since 2.0.15</strong> below.</p>
 <h2 id="r0-before-you-start">R0. Before you start</h2>
 <ul>
 <li><strong>TA-patchbot 2.0</strong> is installed: Splunk Web &gt; Apps &gt; Install app from file &gt;
@@ -340,6 +341,46 @@ were expanded by hand:</p>
 check the verify events on a stack:</p>
 <pre><code class="language-spl">`patchbot_tool` tool_name=&quot;verify_patch&quot; | stats count by check_cve_gone, decision
 </code></pre>
+<h2 id="out-of-sight-since-2015-the-cisco-mcp-scanner">Out of sight since 2.0.15: the Cisco MCP Scanner</h2>
+<p>The workshop archived its poisoned-MCP-server lab, and the guide, deck and demo no longer mention
+the Cisco AI Defense MCP Scanner. TA-patchbot 2.0.15 takes it out of an attendee's sight in four
+places. PatchBot still scans its MCP servers and sends <code>pseudoco:patchbot:mcp_scan</code> events, and
+nothing was deleted, so each place is easy to bring back:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>What an attendee no longer sees</th>
+<th>Where it is now</th>
+<th>Bring it back</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Agent Tool Calls panels "MCP servers: latest Cisco MCP Scanner verdict" and "Vendor server connections"</td>
+<td>The view <strong>MCP Toolchain</strong>, <code>/app/TA-patchbot/patchbot_mcp_toolchain</code>: in no menu, on no home card, not exported to other apps</td>
+<td>Add <code>&lt;view name="patchbot_mcp_toolchain" label="MCP Toolchain" /&gt;</code> to <code>default/data/ui/nav/default.xml</code> and delete <code>[views/patchbot_mcp_toolchain]</code> from <code>metadata/default.meta</code></td>
+</tr>
+<tr>
+<td>Findings of <strong>PatchBot - Unsafe MCP Server Connected - Rule</strong></td>
+<td>The rule ships disabled. An upgrade from 2.0.14 or earlier turns it off unless <code>local/savedsearches.conf</code> enables it</td>
+<td>ES &gt; Content management &gt; enable the rule</td>
+</tr>
+<tr>
+<td>The HTTP 409 and scan toolchain sentences of the plan task <strong>Review denied and refused calls</strong></td>
+<td>Gone from the plan text since 2.0.13; 2.0.15 shortens the task to two short paragraphs. Step 5 writes it</td>
+<td>Restore the description in <code>default/data/response_plans/patchbot_exploited_vulnerability.json</code> and re-run step 5</td>
+</tr>
+<tr>
+<td>"run PatchBot -&gt; scan toolchain" in the exploitation finding's next steps, and scan toolchain among its recommended actions</td>
+<td>Gone from <code>default/savedsearches.conf</code></td>
+<td>Restore both lines of the rule</td>
+</tr>
+</tbody>
+</table></div>
+<p>Still there, on purpose: the PatchBot connector's <strong>scan toolchain</strong> action (step 8 still puts it
+on "Ask for approval" with the connector's other actions, so the Security Assistant can run it
+when asked), the <code>toolchain</code> block and the "Toolchain: ... compensated by ..." note in a patch
+servers result, the macro <code>patchbot_mcp_scan</code> and the <code>mcp_scan</code> sourcetype.</p>
 <h2 id="rollback">Rollback</h2>
 <ul>
 <li>ES: disable the two searches. In the AI SOC analyst, turn the detection off and set PatchBot's

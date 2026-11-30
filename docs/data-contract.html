@@ -693,6 +693,7 @@ no longer counts.</p>
 <h3 id="pseudocopatchbotmcp_scan-cisco-mcp-scanner-verdicts-and-mcp-connections-cim-vulnerabilities"><code>pseudoco:patchbot:mcp_scan</code> — Cisco MCP Scanner verdicts and MCP connections (CIM Vulnerabilities)</h3>
 <p><code>event_type</code>: <code>mcp_server_scanned</code>, <code>mcp_tool_finding</code>, <code>mcp_server_scan_failed</code>, <code>mcp_server_catalogue_changed</code>, <code>mcp_server_connect_refused</code>, <code>mcp_server_connected</code>, <code>mcp_server_disconnected</code></p>
 <p>PatchBot hands each MCP server's tool catalogue (its <code>tools/list</code>) to Cisco's open-source MCP Scanner (<code>cisco-ai-mcp-scanner</code>) in offline <code>static</code> mode. An <code>mcp_tool_finding</code> is tagged <code>report</code> + <code>vulnerability</code>: the MCP server is the asset.</p>
+<p>The contract is unchanged in TA-patchbot 2.0.15: PatchBot sends these events as before, and the TA keeps the sourcetype, the macro <code>patchbot_mcp_scan</code> and both eventtypes. What moved is where the TA shows them, because the workshop archived the poisoned-MCP-server lab: the two panels that read them are on the view MCP Toolchain (<code>/app/TA-patchbot/patchbot_mcp_toolchain</code>, in no menu) instead of Agent Tool Calls, and PatchBot - Unsafe MCP Server Connected - Rule, which reads <code>mcp_server_connected</code> with <code>forced = true</code>, ships disabled.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>

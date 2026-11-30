@@ -5,7 +5,8 @@
 # Every object is readable by all roles, writable by admin and sc_admin, and
 # exported system-wide, so the macros, eventtypes, tags, lookups and the props
 # reach Enterprise Security (the correlation searches and their drill-downs
-# run in the ES app context) and every other app's searches.
+# run in the ES app context) and every other app's searches. One view is not
+# exported: MCP Toolchain (below).
 #
 # Compatible with: Splunk Enterprise 9.0+, Splunk Cloud
 #
@@ -57,6 +58,19 @@ export = system
 [nav]
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system
+
+###############################################################################
+# VIEW KEPT OUT OF SIGHT (2.0.15)
+###############################################################################
+
+# MCP Toolchain holds the two Cisco MCP Scanner panels that left Agent Tool
+# Calls when the workshop archived the poisoned-MCP-server lab. It is in no
+# menu, and unlike every other view it stays inside this app, so no other
+# app's Dashboards page lists it: it opens by its address,
+# /app/TA-patchbot/patchbot_mcp_toolchain. To bring it back, delete this stanza
+# and add the view to default/data/ui/nav/default.xml.
+[views/patchbot_mcp_toolchain]
+export = none
 
 ###############################################################################
 # CUSTOM SEARCH COMMAND (2.0)

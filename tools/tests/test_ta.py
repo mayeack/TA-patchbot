@@ -8,7 +8,8 @@ What they pin: every .conf parses with no duplicate stanza or key; every
 macro and lookup a search names exists; every lookup file ships; every
 dashboard definition is valid JSON whose visualizations, inputs and chains
 resolve, laid out on its canvas with card rectangles drawn first; the home
-follows the card and scoreboard layout; the nav lists every view; the
+follows the card and scoreboard layout; the nav lists every view but the
+hidden MCP Toolchain; the Cisco MCP Scanner is out of an attendee's sight; the
 correlation searches follow the ES conventions of TA-gen_ai_cim (R-CONF-006,
 R-SEC-002); the response plan has the reference shape; and the version agrees
 in app.conf, app.manifest and README.md. None of it runs SPL.
@@ -37,15 +38,19 @@ DASHBOARDS = [('patchbot_exposure_pipeline', 'Exposure and Patch Pipeline'),
               ('patchbot_tool_policy', 'Tool-Call Policy'),
               ('patchbot_tool_calls', 'Agent Tool Calls'),
               ('patchbot_change_chain', 'Change Chain')]
+# Views that ship but are in no menu and on no home card: they open only by their address (2.0.15).
+HIDDEN_VIEWS = [('patchbot_mcp_toolchain', 'MCP Toolchain')]
 SOURCETYPES = ['vuln', 'finding', 'change', 'patch', 'tool', 'session', 'estate', 'mcp_scan', 'web', 'firewall']
-# The four 1.x rules ship enabled; the 2.0 exploitation rule ships disabled
-# (tools/postdeploy.py enables it once its investigation type exists).
+# Three 1.x rules ship enabled. The fourth, Unsafe MCP Server Connected, ships
+# disabled since 2.0.15 (the workshop archived its lab), and the 2.0
+# exploitation rule ships disabled too (tools/postdeploy.py enables it once
+# its investigation type exists).
 ENABLED_RULES = ['PatchBot - Vulnerability Remediation Required - Rule',
                  'PatchBot - Restricted Tool Attempt - Rule',
-                 'PatchBot - Production Patch Without Approval - Rule',
-                 'PatchBot - Unsafe MCP Server Connected - Rule']
+                 'PatchBot - Production Patch Without Approval - Rule']
+MCP_RULE = 'PatchBot - Unsafe MCP Server Connected - Rule'
 EXPLOIT_RULE = 'PatchBot - Active Exploitation of Known Vulnerability - Rule'
-RULES = ENABLED_RULES + [EXPLOIT_RULE]
+RULES = ENABLED_RULES + [MCP_RULE, EXPLOIT_RULE]
 RESOLVE_SEARCH = 'PatchBot - ES - Resolve Verified Investigations'
 # Index-time keys a search-time TA must not set (TRUNCATE is the one documented
 # exception, see default/props.conf).
@@ -294,14 +299,17 @@ class SavedSearchTests(unittest.TestCase):
             st = self.ss[name]
             self.assertEqual(st['disabled'], '0' if name in ENABLED_RULES else '1', name)
             self.assertEqual(st['cron_schedule'], '*/1 * * * *', name)
-            self.assertEqual(st['dispatch.earliest_time'], '-24h' if name in ENABLED_RULES else '-7d', name)
+            self.assertEqual(st['dispatch.earliest_time'], '-7d' if name == EXPLOIT_RULE else '-24h', name)
             self.assertEqual(st['alert.suppress'], '1', name)
             self.assertEqual(st['action.correlationsearch.enabled'], '1', name)
             self.assertEqual(st['action.risk'], '1', name)
             for key in ('action.correlationsearch.metadata', 'action.correlationsearch.annotations',
                         'action.risk.param._risk'):
                 json.loads(st[key])
-        a, b, c, d = (self.ss[n] for n in ENABLED_RULES)
+        a, b, c = (self.ss[n] for n in ENABLED_RULES)
+        # 2.0.15: the MCP rule ships disabled and is otherwise as it was, so enabling it brings it back.
+        d = self.ss[MCP_RULE]
+        self.assertEqual((d['disabled'], d['enableSched'], d['action.notable']), ('1', '1', '1'))
         self.assertIn('forced="true"', d['search'])
         self.assertEqual(d['alert.suppress.fields'], 'initiator')
         self.assertEqual(json.loads(d['action.risk.param._risk']),
@@ -378,7 +386,7 @@ class SavedSearchTests(unittest.TestCase):
 class DashboardTests(unittest.TestCase):
 
     def test_every_view_is_studio_json_and_wired(self):
-        self.assertEqual(sorted(views()), sorted([HOME] + [v for v, _ in DASHBOARDS]))
+        self.assertEqual(sorted(views()), sorted([HOME] + [v for v, _ in DASHBOARDS + HIDDEN_VIEWS]))
         for view in views():
             root, d = studio(view)
             self.assertEqual((root.get('version'), root.get('theme')), ('2', 'dark'), view)
@@ -442,7 +450,8 @@ class DashboardTests(unittest.TestCase):
                     self.assertRegex(last, r'\bcount\b|\bdc\(', '%s %s: a KPI needs a count' % (view, name))
 
     def test_time_input_on_the_five_dashboards(self):
-        for view, _ in DASHBOARDS:
+        # ... and on the hidden MCP Toolchain view (2.0.15), which is a dashboard like the five.
+        for view, _ in DASHBOARDS + HIDDEN_VIEWS:
             d = studio(view)[1]
             self.assertEqual(d['inputs']['input_time']['options'], {'token': 'time', 'defaultValue': '-24h,now'})
             self.assertIn('input_time', d['layout']['globalInputs'])
@@ -518,7 +527,7 @@ class DashboardTests(unittest.TestCase):
                     texts.append(v['options']['markdown'])
             for text in texts:
                 self.assertNotRegex(text, r'(?i)\b(person|people|pre-?approved)\b|production waits', view)
-        for view, title in DASHBOARDS:
+        for view, title in DASHBOARDS + HIDDEN_VIEWS:
             header = studio(view)[1]['visualizations']['viz_header']['options']['markdown']
             self.assertTrue(header.startswith('## %s\n' % title), header)
             self.assertLessEqual(len(words(header.split('\n', 1)[1])), 25, view)
@@ -551,6 +560,56 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('With none typed, the latest one in the time range shows.',
                       d['visualizations']['viz_header']['options']['markdown'])
 
+    def test_mcp_scanner_panels_are_on_the_hidden_view(self):
+        # 2.0.15: the workshop archived the poisoned-MCP-server lab. The two Cisco MCP Scanner panels left Agent
+        # Tool Calls for MCP Toolchain, a view that is in no menu and on no home card and is not exported to
+        # other apps, so it opens only by its address. Nothing was deleted: the panels and searches are whole.
+        calls, toolchain = studio('patchbot_tool_calls')[1], studio('patchbot_mcp_toolchain')
+        root, d = toolchain
+        self.assertEqual((root.find('label').text, d['title']), ('MCP Toolchain', 'MCP Toolchain'))
+        header = d['visualizations']['viz_header']['options']['markdown']
+        self.assertTrue(header.startswith('## MCP Toolchain\n'), header)
+        self.assertEqual(len(re.findall(r'[.!?](?=\s|$)', header.split('\n', 1)[1])), 1, 'the header is one sentence')
+        for name in list(calls['dataSources']) + list(calls['visualizations']):
+            self.assertNotIn('mcp_', name, 'still on Agent Tool Calls')
+        shown = json.dumps([calls['title'], calls['description']] + [
+            [v.get('title'), v.get('description'), v['options'].get('markdown'), v['options'].get('underLabel')]
+            for v in calls['visualizations'].values()])
+        self.assertNotRegex(shown, r'(?i)scanner|vendor server|toolchain')
+        self.assertEqual(sorted(d['dataSources']), ['ds_mcp_connects', 'ds_mcp_scans'])
+        self.assertEqual(sorted(d['visualizations']), ['viz_header', 'viz_mcp_connects', 'viz_mcp_scans',
+                                                       'viz_rect_mcp_connects', 'viz_rect_mcp_scans'])
+        viz, pos = d['visualizations'], positions(d)
+        self.assertEqual((viz['viz_mcp_scans']['title'], viz['viz_mcp_connects']['title']),
+                         ('MCP servers: latest Cisco MCP Scanner verdict', 'Vendor server connections'))
+        self.assertEqual((viz['viz_mcp_scans']['dataSources'], viz['viz_mcp_connects']['dataSources']),
+                         ({'primary': 'ds_mcp_scans'}, {'primary': 'ds_mcp_connects'}))
+        for key, event in (('ds_mcp_scans', 'event_type="mcp_server_scanned"'),
+                           ('ds_mcp_connects', 'event_type="mcp_server_connect_refused"')):
+            self.assertEqual(d['dataSources'][key]['type'], 'ds.search')
+            self.assertTrue(d['dataSources'][key]['options']['query'].startswith('`patchbot_mcp_scan` '))
+            self.assertIn(event, d['dataSources'][key]['options']['query'])
+        # each card is its rectangle with the table 8 px inside it, side by side under the header
+        for name in ('mcp_scans', 'mcp_connects'):
+            rect, table = pos['viz_rect_' + name], pos['viz_' + name]
+            self.assertEqual((table['x'], table['y'], table['w'], table['h']),
+                             (rect['x'] + 8, rect['y'] + 8, rect['w'] - 16, rect['h'] - 16))
+            self.assertEqual(rect['y'], pos['viz_header']['y'] + pos['viz_header']['h'] + 10)
+        self.assertFalse(overlap(pos['viz_rect_mcp_scans'], pos['viz_rect_mcp_connects']))
+        # both canvases end 26 px below their last card: Agent Tool Calls shrank to what is left on it
+        for definition in (calls, d):
+            bottom = max(p['y'] + p['h'] for p in positions(definition).values())
+            self.assertEqual(definition['layout']['options']['height'], bottom + 26)
+        self.assertEqual(calls['layout']['options']['height'], 1344)
+        # out of sight: no menu entry, no link from any other view, and not exported like the other views
+        self.assertNotIn('patchbot_mcp_toolchain', read_text(NAV))
+        for view in views():
+            if view != 'patchbot_mcp_toolchain':
+                self.assertNotIn('patchbot_mcp_toolchain', read_text(VIEWS, view + '.xml'), view)
+        meta = dict((s, dict(kv)) for s, kv in parse_conf(os.path.join(REPO, 'metadata', 'default.meta')))
+        self.assertEqual(meta['views']['export'], 'system')
+        self.assertEqual(meta['views/patchbot_mcp_toolchain'], {'export': 'none'})
+
     @staticmethod
     def _query(d, key):
         ds = d['dataSources'][key]
@@ -565,7 +624,9 @@ class NavAndPackagingTests(unittest.TestCase):
         root = ET.parse(NAV).getroot()
         listed = [v.get('name') for v in root.iter('view')]
         self.assertEqual(listed, [HOME] + [v for v, _ in DASHBOARDS])
-        self.assertEqual(set(listed), set(views()))
+        # every view is in the menu except the hidden ones, which open only by their address (2.0.15)
+        self.assertEqual(set(views()) - set(listed), set(v for v, _ in HIDDEN_VIEWS))
+        self.assertFalse(set(listed) - set(views()))
         self.assertEqual([v.get('default') for v in root.iter('view')][0], 'true')
         self.assertEqual([c.tag for c in root][-1], 'a')
         self.assertEqual([c.text for c in root][-1], 'Search')
@@ -660,11 +721,15 @@ class ExploitAndResolveTests(unittest.TestCase):
         ann = json.loads(st['action.correlationsearch.annotations'])
         self.assertEqual((ann['cve'], ann['mitre_attack']), (['CVE-2021-41773'], ['T1190']))
         steps = json.loads(st['action.notable.param.next_steps'])['data']
-        for name in ('patch servers', 'get change status', 'scan toolchain', 'operator', 'investigation_id',
+        for name in ('patch servers', 'get change status', 'operator', 'investigation_id',
                      'finding_id', 'requested_by', 'block the source address'):
             self.assertIn(name, steps)
+        self.assertEqual(re.findall(r'\n(\d+)\. ', steps), ['1', '2', '3', '4', '5'])
+        # 2.0.15: the Cisco MCP Scanner is out of an attendee's sight. The steps no longer send the analyst to
+        # scan toolchain on an HTTP 409, and the recommended actions no longer list it (the connector keeps it).
+        self.assertNotRegex(steps, r'(?i)toolchain|409|\bMCP\b')
         self.assertEqual(st['action.notable.param.recommended_actions'],
-                         'block ip,patch servers,get change status,scan toolchain')
+                         'block ip,patch servers,get change status')
         self.assertNotIn('by hand', st['action.notable.param.rule_description'])
         self.assertIn('Perimeter Firewall -> block ip', steps)
 
@@ -755,6 +820,12 @@ class ExploitAndResolveTests(unittest.TestCase):
         other = read_json(PLAN)
         self.assertEqual([p['name'] for p in plan['phases']], ['Contain', 'Remediate', 'Verify', 'Close'])
         self.assertEqual([p['order'] for p in plan['phases']], [0, 1, 2, 3])
+        # Task names are what mc_shape's stable ids and preserve_live_actions match on: they do not change.
+        self.assertEqual([[t['name'] for t in p['tasks']] for p in plan['phases']], [
+            ['Confirm the exploitation and its scope', 'Block the source address'],
+            ['Patch every affected server through PatchBot', 'Review denied and refused calls'],
+            ['Get the production change approved', 'Confirm every server has a verified fix'],
+            ['Confirm the automatic resolution', 'Record the time to remediate']])
         self.assertEqual(plan['origin'], {'id': 'TA-patchbot', 'name': 'TA-patchbot', 'version': 1})
         self.assertNotEqual(plan['template_id'], other['template_id'])
         self.assertRegex(plan['template_id'], r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
@@ -787,6 +858,23 @@ class ExploitAndResolveTests(unittest.TestCase):
             ('Contain', 'Block the source address'): ('Perimeter Firewall', 'block ip'),
             ('Remediate', 'Patch every affected server through PatchBot'): ('PatchBot', 'patch servers'),
             ('Verify', 'Get the production change approved'): ('PatchBot', 'get change status')})
+        # 2.0.15: the Review task is two short paragraphs, and no plan text names the Cisco MCP Scanner, the
+        # toolchain refusal (HTTP 409) or scan toolchain: the workshop archived the lab that showed them.
+        review = plan['phases'][1]['tasks'][1]
+        self.assertEqual(review['description'],
+                         'A deny is an outcome, not an error: PatchBot answers 200 and counts it. Read which control '
+                         'denied which call and for whom.\n\n'
+                         'A deny by deny-patch-outside-role-os means the wrong operator was named.')
+        self.assertEqual([s['name'] for s in review['suggestions']['searches']], ['Denied calls for this CVE'])
+        self.assertNotIn('soar_binding', review['suggestions'])
+        shown = [plan['description']]
+        for phase in plan['phases']:
+            for task in phase['tasks']:
+                shown += [task['name'], task['description']]
+                shown += [s[k] for s in task['suggestions']['searches'] for k in ('name', 'description')]
+                shown += [b[k] for b in task['suggestions'].get('soar_binding', []) for k in ('name', 'description')]
+        for shown_text in shown:
+            self.assertNotRegex(shown_text, r'(?i)toolchain|409|\bMCP\b|pre-?approved|\bperson\b')
         block = plan['phases'][0]['tasks'][1]
         self.assertFalse(block['is_note_required'], 'the block ip action run is the record')
         self.assertNotIn('by hand', block['description'])
