@@ -504,7 +504,7 @@ class NavAndPackagingTests(unittest.TestCase):
         self.assertEqual(re.search(r'^Version: (\S+)', readme, re.M).group(1), version)
         self.assertIn('### v%s (' % version, readme)
         self.assertEqual((app['id']['name'], app['ui']['label'], app['install']['build']),
-                         ('TA-patchbot', 'PatchBot', '1'))
+                         ('TA-patchbot', 'Agentic Patch Ops', '1'))
 
     def test_package_excludes_dev_files(self):
         text = read_text(os.path.join(REPO, 'package.sh'))
