@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 2.0.10  
+Version: 2.0.12  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -281,6 +281,22 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 (`mc_incident_types`) by hand if needed.
 
 ## Changelog
+
+### v2.0.12 (2026-11-30)
+
+- FIXED: the Exploited Vulnerability Response Plan's task searches return
+  data when clicked. ES runs a task's search exactly as written and fills
+  nothing into it (not even its predefined `$investigation_id$` token, tested
+  on ES 8.8), so the `<estate_owner>`, `<src>`, `<cve>` and
+  `<investigation_id>` placeholders up to 2.0.11 made all nine searches return
+  nothing. Each search now names the workshop's values: estate `pseudoco`,
+  source `203.0.113.66` (the attack console) and `CVE-2021-41773`; the Close
+  search lists every PatchBot event that carries an `ES-*` investigation ID,
+  with an `investigation_id` column. Each search also carries
+  `earliest=-24h latest=now`, because the investigation's Search tab starts
+  on the last 30 minutes, and the per-minute chart uses `cont=false`. Plan
+  text only: `tools/postdeploy.py` writes it to `mc_response_templates`. The
+  app runtime is unchanged.
 
 ### v2.0.10 (2026-11-29)
 
