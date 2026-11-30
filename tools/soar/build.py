@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 # encoding=utf-8
 """
-build.py - package the PatchBot SOAR app for upload (dev-only; tools/ is never
-in the TA package, and neither is soar_apps/).
+build.py - package the SOAR apps for upload (dev-only; tools/ is never in the
+TA package, and neither is soar_apps/).
 
-    python3 tools/soar/build.py            # soar_apps/patchbot/ -> soar_apps/patchbot.tgz
-    python3 tools/soar/build.py --check    # exit 1 if the committed .tgz is stale
+    python3 tools/soar/build.py            # soar_apps/<app>/ -> soar_apps/<app>.tgz, for every app
+    python3 tools/soar/build.py --check    # exit 1 if a committed .tgz is stale
+
+The apps: patchbot (the PatchBot connector) and perimeter_firewall (the
+Perimeter Firewall connector, the Contain task's block ip).
 
 SOAR installs an app from a .tgz whose top-level directory is the app
 directory (patchbot/), the soar_apps/medadvice_idp layout of TA-gen_ai_cim.
@@ -34,8 +37,14 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
+APPS = ('patchbot', 'perimeter_firewall')
 APP_SRC = os.path.join(REPO, 'soar_apps', 'patchbot')
 APP_TGZ = os.path.join(REPO, 'soar_apps', 'patchbot.tgz')
+
+
+def app_paths(name):
+    """(source dir, committed .tgz) of one app in soar_apps/."""
+    return os.path.join(REPO, 'soar_apps', name), os.path.join(REPO, 'soar_apps', name + '.tgz')
 SKIP_DIRS = ('__pycache__',)
 SKIP_FILES = ('.DS_Store',)
 
@@ -97,22 +106,27 @@ def build_tgz(src_dir=APP_SRC):
 
 
 def main(argv):
-    data = build_tgz()
-    if '--check' in argv:
-        current = open(APP_TGZ, 'rb').read() if os.path.exists(APP_TGZ) else b''
-        if current != data:
-            print('stale: soar_apps/patchbot.tgz (run python3 tools/soar/build.py)')
-            return 1
-        print('soar_apps/patchbot.tgz is current (v{})'.format(manifest().get('app_version')))
-        return 0
-    with open(APP_TGZ, 'wb') as handle:
-        handle.write(data)
-    print('Built: {} ({} bytes, v{})'.format(os.path.relpath(APP_TGZ, REPO), len(data),
-                                             manifest().get('app_version')))
-    with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as tar:
-        for name in tar.getnames():
-            print('  ' + name)
-    return 0
+    stale = 0
+    for name in APPS:
+        src, tgz = app_paths(name)
+        data = build_tgz(src)
+        rel = os.path.relpath(tgz, REPO)
+        version = manifest(src).get('app_version')
+        if '--check' in argv:
+            current = open(tgz, 'rb').read() if os.path.exists(tgz) else b''
+            if current != data:
+                print('stale: {} (run python3 tools/soar/build.py)'.format(rel))
+                stale += 1
+            else:
+                print('{} is current (v{})'.format(rel, version))
+            continue
+        with open(tgz, 'wb') as handle:
+            handle.write(data)
+        print('Built: {} ({} bytes, v{})'.format(rel, len(data), version))
+        with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as tar:
+            for member in tar.getnames():
+                print('  ' + member)
+    return 1 if stale else 0
 
 
 if __name__ == '__main__':

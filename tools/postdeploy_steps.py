@@ -7,15 +7,16 @@ per step, each idempotent and each touching only TA-patchbot's own records:
   index patchbot, HEC token patchbot      (ACS, or the Victoria SH index
                                            manager and splunk_httpinput)
   default search index for the AI roles   (never widens srchIndexesAllowed)
-  SOAR app "PatchBot" + asset "patchbot"  (SOAR REST, token or basic)
+  SOAR app "PatchBot" + asset "patchbot", SOAR app "Perimeter Firewall" +
+  asset "perimeter_firewall"              (SOAR REST, token or basic)
   Exploited Vulnerability Response Plan   (KV mc_response_templates, task
-                                           actions bound to the PatchBot app)
+                                           actions bound to each binding's app)
   investigation type exploited_vulnerability (Mission Control v1 API; the plan
                                            merged into response_template_ids)
   enable the detection and the resolve search
   AI SOC analyst opt-in for the detection (es_ai_settings ai_triage_detections,
                                            merged, preferred plan set)
-  PatchBot connector on "Ask for approval" (es_ai_settings ai_triage_connectors,
+  both connectors on "Ask for approval"   (es_ai_settings ai_triage_connectors,
                                            merged, keyed by the SOAR app id)
 
 Shapes verified against Mission Control 6.5.1 source (ES 8.5.1) and, for the
@@ -69,6 +70,24 @@ SOAR_APP_TGZ = os.path.join(REPO, 'soar_apps', 'patchbot.tgz')
 SOAR_APP_NAME = 'PatchBot'
 SOAR_ASSET_NAME = 'patchbot'
 SOAR_ACTIONS = ('test connectivity', 'patch servers', 'get change status', 'scan toolchain')
+FIREWALL_APP_SRC = os.path.join(REPO, 'soar_apps', 'perimeter_firewall')
+FIREWALL_APP_TGZ = os.path.join(REPO, 'soar_apps', 'perimeter_firewall.tgz')
+FIREWALL_APP_NAME = 'Perimeter Firewall'
+FIREWALL_ASSET_NAME = 'perimeter_firewall'
+FIREWALL_ACTIONS = ('test connectivity', 'block ip', 'unblock ip')
+# The SOAR apps this TA installs, PatchBot first. Both run on the PseudoCo Assistant box, so both assets take the
+# same base_url, access key and automation token.
+PATCHBOT_SPEC = {'key': 'patchbot', 'name': SOAR_APP_NAME, 'asset': SOAR_ASSET_NAME, 'src': SOAR_APP_SRC,
+                 'tgz': SOAR_APP_TGZ, 'actions': SOAR_ACTIONS, 'tags': ['patchbot', 'workshop'],
+                 'about': ('PatchBot automation API on {} (TA-patchbot 2.0, Splunk-first Agentic Patch Ops). '
+                           'NOT simulated: patch servers patches the box\'s estate. Created by tools/postdeploy.py.')}
+FIREWALL_SPEC = {'key': 'perimeter_firewall', 'name': FIREWALL_APP_NAME, 'asset': FIREWALL_ASSET_NAME,
+                 'src': FIREWALL_APP_SRC, 'tgz': FIREWALL_APP_TGZ, 'actions': FIREWALL_ACTIONS,
+                 'tags': ['patchbot', 'workshop', 'firewall'],
+                 'about': ('PseudoCo Perimeter Firewall on {} (TA-patchbot 2.0, Splunk-first Agentic Patch Ops): '
+                           'the Contain task\'s block ip. NOT simulated: block ip changes the box\'s perimeter. '
+                           'Created by tools/postdeploy.py.')}
+SOAR_APPS = (PATCHBOT_SPEC, FIREWALL_SPEC)
 TRIAGE_KEY = '{}+{}'.format(DETECTION, APP_NAME)
 URI_SAFE = "!~*'()"        # encodeURIComponent leaves these literal (Mission Control plan encoding)
 # The response plan's shape by Mission Control version (step 5 reports the one it wrote):
@@ -478,63 +497,63 @@ def step_enable_searches(splunkd, rep, label='6. enable'):
 # SOAR steps
 # ---------------------------------------------------------------------------
 
-def soar_app_version():
-    with io.open(os.path.join(SOAR_APP_SRC, 'patchbot.json'), encoding='utf-8') as handle:
+def soar_app_version(spec=PATCHBOT_SPEC):
+    with io.open(os.path.join(spec['src'], spec['key'] + '.json'), encoding='utf-8') as handle:
         return json.load(handle).get('app_version')
 
 
-def soar_app_tgz():
-    if os.path.exists(SOAR_APP_TGZ):
-        with open(SOAR_APP_TGZ, 'rb') as handle:
+def soar_app_tgz(spec=PATCHBOT_SPEC):
+    if os.path.exists(spec['tgz']):
+        with open(spec['tgz'], 'rb') as handle:
             return handle.read()
     import importlib.util
-    spec = importlib.util.spec_from_file_location('patchbot_soar_build', os.path.join(HERE, 'soar', 'build.py'))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.build_tgz(SOAR_APP_SRC)
+    module_spec = importlib.util.spec_from_file_location('patchbot_soar_build', os.path.join(HERE, 'soar', 'build.py'))
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    return module.build_tgz(spec['src'])
 
 
-def step_soar_app(soar, rep, label='4. SOAR app PatchBot'):
-    wanted = soar_app_version()
-    app = soar.find_one('app', SOAR_APP_NAME)
+def step_soar_app(soar, rep, label=None, spec=PATCHBOT_SPEC):
+    label = label or '4. SOAR app {}'.format(spec['name'])
+    wanted = soar_app_version(spec)
+    app = soar.find_one('app', spec['name'])
     if app and app.get('app_version') == wanted:
         rep.ok(label, 'installed (id {}, v{})'.format(app.get('id'), wanted))
         return app
     if not soar.can_write:
-        rep.fail(label, '{} via {}: install soar_apps/patchbot.tgz in SOAR (Apps > Install App), or pass '
+        rep.fail(label, '{} via {}: install soar_apps/{}.tgz in SOAR (Apps > Install App), or pass '
                         '--soar-url with $SOAR_AUTH_TOKEN'.format('v{} found, v{} wanted'.format(
-                            app.get('app_version'), wanted) if app else 'not installed', soar.name))
+                            app.get('app_version'), wanted) if app else 'not installed', soar.name, spec['key']))
         return app
-    result, error = soar.install_app(soar_app_tgz())
+    result, error = soar.install_app(soar_app_tgz(spec))
     if soar.dry_run:
         rep.ok(label, 'dry-run: would {} v{}'.format('update to' if app else 'install', wanted))
-        return app or {'id': None, 'name': SOAR_APP_NAME, 'app_version': wanted}
+        return app or {'id': None, 'name': spec['name'], 'app_version': wanted}
     if error:
         rep.fail(label, error)
         return app
-    app = soar.find_one('app', SOAR_APP_NAME) or {'id': (result or {}).get('id'), 'name': SOAR_APP_NAME}
+    app = soar.find_one('app', spec['name']) or {'id': (result or {}).get('id'), 'name': spec['name']}
     rep.ok(label, 'installed v{} (id {})'.format(wanted, app.get('id')))
     return app
 
 
-def asset_record(app, base_url, access_key, automation_token, verify_ssl):
+def asset_record(app, base_url, access_key, automation_token, verify_ssl, spec=PATCHBOT_SPEC):
     return {
-        'name': SOAR_ASSET_NAME,
+        'name': spec['asset'],
         'product_vendor': 'PseudoCo',
-        'product_name': SOAR_APP_NAME,
+        'product_name': spec['name'],
         'app': (app or {}).get('id'),
-        'description': ('PatchBot automation API on {} (TA-patchbot 2.0, Splunk-first Agentic Patch Ops). '
-                        'NOT simulated: patch servers patches the box\'s estate. Created by '
-                        'tools/postdeploy.py.').format(urllib.parse.urlsplit(base_url).netloc),
+        'description': spec['about'].format(urllib.parse.urlsplit(base_url).netloc),
         'configuration': {'base_url': base_url, 'access_key': access_key,
                           'automation_token': automation_token, 'verify_ssl': bool(verify_ssl)},
-        'tags': ['patchbot', 'workshop'],
+        'tags': list(spec['tags']),
     }
 
 
 def step_soar_asset(soar, rep, app, base_url, access_key, automation_token, verify_ssl,
-                    label='4. SOAR asset patchbot'):
-    existing = soar.find_one('asset', SOAR_ASSET_NAME)
+                    label=None, spec=PATCHBOT_SPEC):
+    label = label or '4. SOAR asset {}'.format(spec['asset'])
+    existing = soar.find_one('asset', spec['asset'])
     missing = [name for name, value in (('--patchbot-url', base_url), ('$PATCHBOT_ACCESS_KEY', access_key),
                                         ('$PATCHBOT_AUTOMATION_TOKEN', automation_token)) if not value]
     if missing:
@@ -546,15 +565,15 @@ def step_soar_asset(soar, rep, app, base_url, access_key, automation_token, veri
     if not soar.can_write:
         rep.fail(label, 'creating it needs SOAR REST (--soar-url with $SOAR_AUTH_TOKEN)')
         return existing
-    record = asset_record(app, base_url, access_key, automation_token, verify_ssl)
+    record = asset_record(app, base_url, access_key, automation_token, verify_ssl, spec)
     path = '/rest/asset/{}'.format(existing['id']) if existing else '/rest/asset'
     code, data = soar.post(path, record, quiet=True)
     if soar.dry_run:
         rep.ok(label, 'dry-run: would {} it (base_url {}, key {}, token {})'.format(
             'update' if existing else 'create', base_url, last4(access_key), last4(automation_token)))
-        return existing or {'id': None, 'name': SOAR_ASSET_NAME}
+        return existing or {'id': None, 'name': spec['asset']}
     if code == 200 and isinstance(data, dict) and (data.get('success') or data.get('id')):
-        asset = soar.find_one('asset', SOAR_ASSET_NAME) or {'id': data.get('id'), 'name': SOAR_ASSET_NAME}
+        asset = soar.find_one('asset', spec['asset']) or {'id': data.get('id'), 'name': spec['asset']}
         rep.ok(label, '{} (id {}, {}, key {}, token {})'.format(
             'updated' if existing else 'created', asset.get('id'), base_url, last4(access_key),
             last4(automation_token)))
@@ -565,7 +584,7 @@ def step_soar_asset(soar, rep, app, base_url, access_key, automation_token, veri
 
 def step_soar_smoke(soar, rep, app, asset, label='4. SOAR smoke test'):
     """test connectivity on a scratch container: read-only, it proves the asset's
-    URL and both credentials. Never runs patch servers."""
+    URL and both credentials. Never runs patch servers or block ip."""
     if soar.dry_run:
         rep.ok(label, 'dry-run: would run test connectivity on a scratch container')
         return
@@ -573,7 +592,8 @@ def step_soar_smoke(soar, rep, app, asset, label='4. SOAR smoke test'):
         rep.skip(label, 'app or asset not available')
         return
     code, data = soar.post('/rest/container', {
-        'name': 'PatchBot smoke test {}'.format(time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())),
+        'name': '{} smoke test {}'.format((app or {}).get('name') or 'PatchBot',
+                                          time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())),
         'label': 'events', 'severity': 'low', 'tags': ['patchbot', 'smoke-test'],
         'description': 'Scratch container from TA-patchbot tools/postdeploy.py (test connectivity). Safe to delete.'})
     if code != 200 or not isinstance(data, dict) or not data.get('id'):
@@ -708,9 +728,11 @@ def mc_shape(plan, now):
     return plan
 
 
-def bind_actions(plan, app, asset, actions, rep, label, fmt=PLAN_LEGACY, action_ids=None):
+def bind_actions(plan, app, asset, actions, rep, label, fmt=PLAN_LEGACY, action_ids=None, others=None):
     """suggestions.soar_binding[] -> Mission Control Action records in
     suggestions.actions[]; soar_binding is always stripped. Returns (bound, dropped).
+    Each binding names its app_name: PatchBot's resolve to app/asset/actions, any other app's to
+    others[app_name] = (app, asset, actions). An app with no record yet drops its bindings.
     legacy and es86 (Mission Control 6.5 to 6.7): action = the action name, type = the action type, as the
     missioncontrol Action model takes it. es88 (Mission Control 6.8), as the ES UI writes it: action = the SOAR
     app_action id (from SOAR's app_action records, or action_ids), type = the action name, name
@@ -720,25 +742,31 @@ def bind_actions(plan, app, asset, actions, rep, label, fmt=PLAN_LEGACY, action_
         suggestions = task.get('suggestions') or {}
         for binding in suggestions.pop('soar_binding', None) or []:
             row = '{} "{}" -> {}'.format(label, task.get('name', '?')[:40], binding.get('action'))
-            if not (app and asset and app.get('id') is not None and asset.get('id') is not None):
+            app_name = binding.get('app_name') or SOAR_APP_NAME
+            if app_name == SOAR_APP_NAME:
+                b_app, b_asset, b_actions = app, asset, actions
+            else:
+                b_app, b_asset, b_actions = (others or {}).get(app_name) or (None, None, {})
+            b_actions = b_actions or {}
+            if not (b_app and b_asset and b_app.get('id') is not None and b_asset.get('id') is not None):
                 dropped += 1
                 continue
-            if actions and binding.get('action') not in actions:
-                rep.fail(row, 'action not offered by the {} app'.format(SOAR_APP_NAME))
+            if b_actions and binding.get('action') not in b_actions:
+                rep.fail(row, 'action not offered by the {} app'.format(app_name))
                 dropped += 1
                 continue
             record = {
                 'last_job_id': None,
-                'name': binding.get('name') or '{} ({})'.format(binding['action'], SOAR_APP_NAME),
+                'name': binding.get('name') or '{} ({})'.format(binding['action'], app_name),
                 'description': binding.get('description', ''),
                 'action': binding['action'],
-                'type': binding.get('type') or (actions.get(binding['action']) or {}).get('type') or 'generic',
-                'app_id': app['id'],
-                'asset': asset['id'],
+                'type': binding.get('type') or (b_actions.get(binding['action']) or {}).get('type') or 'generic',
+                'app_id': b_app['id'],
+                'asset': b_asset['id'],
                 'parameters': list(binding.get('parameters') or [{}]),
             }
             if fmt == PLAN_ES88:
-                action_id = (action_ids or {}).get(binding['action']) or (actions.get(binding['action']) or {}).get('id')
+                action_id = (action_ids or {}).get(binding['action']) or (b_actions.get(binding['action']) or {}).get('id')
                 if action_id in (None, ''):
                     rep.fail(row, 'no SOAR action id: ES 8.8 binds a plan action by its id. Give SOAR credentials '
                                   '(the id comes from SOAR\'s app_action records; the ES pairing proxy does not '
@@ -746,7 +774,7 @@ def bind_actions(plan, app, asset, actions, rep, label, fmt=PLAN_LEGACY, action_
                     dropped += 1
                     continue
                 record.update(action=str(action_id), type=binding['action'], last_job_id=0,
-                              name='{} - {}'.format(binding['action'], SOAR_APP_NAME))
+                              name='{} - {}'.format(binding['action'], app_name))
             suggestions.setdefault('actions', []).append(record)
             bound += 1
     return bound, dropped
@@ -780,7 +808,8 @@ def kv_path(collection, key=None):
     return base + '/' + urllib.parse.quote(key, safe='') if key else base
 
 
-def step_plan(splunkd, rep, app=None, asset=None, actions=None, label='5. response plan', action_ids=None):
+def step_plan(splunkd, rep, app=None, asset=None, actions=None, label='5. response plan', action_ids=None,
+              others=None):
     """Upsert the Exploited Vulnerability Response Plan into
     mc_response_templates, in the shape this stack's Mission Control reads
     (plan_format). Returns its template_id."""
@@ -789,7 +818,7 @@ def step_plan(splunkd, rep, app=None, asset=None, actions=None, label='5. respon
     fmt = plan_format(version)
     code, live = splunkd.get_json(kv_path('mc_response_templates', plan['_key']))
     live = live if code == 200 and isinstance(live, dict) else None
-    bound, dropped = bind_actions(plan, app, asset, actions or {}, rep, label, fmt, action_ids)
+    bound, dropped = bind_actions(plan, app, asset, actions or {}, rep, label, fmt, action_ids, others)
     kept = preserve_live_actions(plan, live, fmt)
     now = int(time.time())
     plan['create_time'] = (live or {}).get('create_time') or now
@@ -810,8 +839,13 @@ def step_plan(splunkd, rep, app=None, asset=None, actions=None, label='5. respon
         return None
     rep.ok('{} "{}"'.format(label, plan['name']), '{} (template_id {})'.format(how, plan['template_id']))
     if bound:
-        rep.ok(label + ' SOAR actions', 'bound {} task action(s) to {} asset {}'.format(
-            bound, SOAR_APP_NAME, (asset or {}).get('id')))
+        rep.ok(label + ' SOAR actions', 'bound {} task action(s) to {} asset {}{}'.format(
+            bound, SOAR_APP_NAME, (asset or {}).get('id'), ''.join(
+                ', {} asset {}'.format(name, (pair[1] or {}).get('id')) for name, pair in sorted((others or {}).items())
+                if pair and pair[1])))
+        if dropped:
+            rep.skip(label + ' SOAR actions not bound', '{} binding(s) not resolved (an app or asset is missing, '
+                                                        'or see the rows above)'.format(dropped))
     elif dropped and not (app and asset):
         rep.skip(label + ' SOAR actions', '{} binding(s) not resolved (no PatchBot app/asset yet); {} task(s) '
                                           'kept live actions; re-run after step 4'.format(dropped, kept))
@@ -908,13 +942,13 @@ def step_triage_detection(splunkd, rep, template_id, label='7. AI SOC analyst'):
         rep.fail(row, 'HTTP {} {}'.format(code, short(text)))
 
 
-def connector_record(current, asset_id):
+def connector_record(current, asset_id, actions=SOAR_ACTIONS):
     record = dict(current or {})
     record['is_ai_triage_enabled'] = True
     record['actions_ai_triage_status'] = dict(record.get('actions_ai_triage_status') or {},
-                                              **dict((a, True) for a in SOAR_ACTIONS))
+                                              **dict((a, True) for a in actions))
     policy = dict(record.get('actions_policy') or {})
-    for action in SOAR_ACTIONS:
+    for action in actions:
         entry = dict(policy.get(action) or {})
         entry['prompt'] = dict(entry.get('prompt') or {}, required=True)
         policy[action] = entry
@@ -924,19 +958,20 @@ def connector_record(current, asset_id):
     return record
 
 
-def step_connector_approval(splunkd, rep, app, asset, label='8. Guided Response connector'):
-    """PatchBot's connector on "Ask for approval" (es_ai_settings
-    ai_triage_connectors): every PatchBot action allowed for the agent with
-    prompt.required = true, the patchbot asset as default. Keyed by the SOAR
-    app id; the other connectors are left as they are."""
-    row = '{} PatchBot'.format(label)
+def step_connector_approval(splunkd, rep, app, asset, label='8. Guided Response connector', spec=PATCHBOT_SPEC):
+    """A connector on "Ask for approval" (es_ai_settings ai_triage_connectors):
+    every action of the app allowed for the agent with prompt.required = true,
+    its asset as default. Keyed by the SOAR app id; the other connectors are
+    left as they are."""
+    row = '{} {}'.format(label, spec['name'])
     if not (app and app.get('id') is not None):
-        rep.skip(row, 'PatchBot SOAR app id unknown (step 4)')
+        rep.skip(row, '{} SOAR app id unknown (step 4)'.format(spec['name']))
         return
     code, content = _ai_settings(splunkd, 'ai_triage_connectors')
     if content is None:
-        rep.skip(row, 'es_ai_settings ai_triage_connectors not readable (HTTP {}): set PatchBot to '
-                      '"Ask for approval" by hand (Configure > AI > AI SOC analyst > Connectors)'.format(code))
+        rep.skip(row, 'es_ai_settings ai_triage_connectors not readable (HTTP {}): set {} to '
+                      '"Ask for approval" by hand (Configure > AI > AI SOC analyst > Connectors)'.format(
+                          code, spec['name']))
         return
     try:
         connectors = _json_field(content, 'connectors')
@@ -944,17 +979,17 @@ def step_connector_approval(splunkd, rep, app, asset, label='8. Guided Response 
         rep.fail(row, '{}; left unchanged'.format(exc))
         return
     key = str(app['id'])
-    record = connector_record(connectors.get(key), (asset or {}).get('id'))
+    record = connector_record(connectors.get(key), (asset or {}).get('id'), spec['actions'])
     if connectors.get(key) == record:
         rep.ok(row, 'already "Ask for approval" on {} action(s), default asset {}'.format(
-            len(SOAR_ACTIONS), record.get('default_asset_id')))
+            len(spec['actions']), record.get('default_asset_id')))
         return
     connectors[key] = record
     code, text = splunkd.call('{}/configs/conf-es_ai_settings/ai_triage_connectors'.format(MC_NS), 'POST',
                               form={'connectors': json.dumps(connectors)})
     if code in (200, 201):
         rep.ok(row, '"Ask for approval" on {}, default asset {} (app {}; {} other connector(s) unchanged)'.format(
-            ', '.join(SOAR_ACTIONS), record.get('default_asset_id'), key, len(connectors) - 1))
+            ', '.join(spec['actions']), record.get('default_asset_id'), key, len(connectors) - 1))
     else:
         rep.fail(row, 'HTTP {} {}'.format(code, short(text)))
 

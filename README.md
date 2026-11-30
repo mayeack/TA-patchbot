@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 2.0.13  
+Version: 2.0.14  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -149,8 +149,12 @@ the hands:
    joins them with PatchBot's latest scanner report and raises the finding,
    with risk on the host and the source and next steps that name the
    PatchBot connector actions.
-2. The AI SOC analyst and the Guided Response agent run the PatchBot SOAR
-   connector's **patch servers**, naming the operator. The connector's
+2. The response plan's Contain task **Block the source address** runs the
+   Perimeter Firewall SOAR connector's **block ip** on the finding's source:
+   the perimeter drops that address's connections from then on
+   (`pseudoco:patchbot:firewall`). Then the AI SOC analyst and the Guided
+   Response agent run the PatchBot SOAR connector's **patch servers**, naming
+   the operator. The connector's
    actions are on "Ask for approval". PatchBot takes the operator's role from
    Cisco Duo; the Agent Observability Controls deny a Windows Patch Operator
    on the Linux web servers.
@@ -178,6 +182,7 @@ the hands:
 | `\| patchbotresolve` | `bin/patchbotresolve.py`, `bin/patchbot_es.py`, `lib/splunklib` (SDK 2.1.1) |
 | Exploited Vulnerability Response Plan (Remediate bound to patch servers, Verify to get change status) | `default/data/response_plans/patchbot_exploited_vulnerability.json` |
 | PatchBot SOAR connector | `soar_apps/patchbot/` ([soar_apps/README.md](soar_apps/README.md)) |
+| Perimeter Firewall SOAR connector (the Contain task's block ip) | `soar_apps/perimeter_firewall/` ([soar_apps/README.md](soar_apps/README.md)) |
 | Stack setup | `tools/postdeploy.py`, [tools/es-premier-runbook.md](tools/es-premier-runbook.md) |
 
 `| patchbotresolve` is idempotent and never overrides an analyst. It leaves
@@ -281,6 +286,27 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 (`mc_incident_types`) by hand if needed.
 
 ## Changelog
+
+### v2.0.14 (2026-11-30)
+
+- ADDED: the **Perimeter Firewall** SOAR connector (`soar_apps/perimeter_firewall`, 1.0.0:
+  test connectivity, block ip, unblock ip). It drives PseudoCo Perimeter Firewall, a synthetic
+  perimeter firewall on the PseudoCo Assistant box that stands in for a real one such as Cisco
+  Secure Firewall. The asset takes PatchBot's four values.
+- CHANGED: the Exploited Vulnerability Response Plan's Contain task **Block the source address
+  by hand** is now **Block the source address**, bound to Perimeter Firewall's block ip. The note
+  is no longer required (the action run is the record), and a second search, **Perimeter firewall
+  events for the source**, shows the rule and the dropped connections (as written, like the
+  2.0.12 searches). The plan's description says to contain through block ip, and that standard
+  changes are applied automatically while the normal change waits for approval. The exploitation
+  rule's description, next steps and recommended actions (block ip first) no longer say to block
+  by hand.
+- ADDED: sourcetype `pseudoco:patchbot:firewall` (block_rule_added, block_rule_removed,
+  connection_dropped), macro `patchbot_firewall`, eventtypes `patchbot_firewall_traffic` (CIM
+  Network Traffic) and `patchbot_firewall_rule`.
+- CHANGED: `tools/postdeploy.py` installs both SOAR apps and assets, binds each plan action to
+  its own app, and puts both connectors on "Ask for approval". `tools/soar/build.py` packages
+  both apps. Needs the box with the perimeter firewall (DemoBot `/api/perimeter`).
 
 ### v2.0.13 (2026-11-30)
 

@@ -9,15 +9,19 @@ tools/es-premier-runbook.md.
   1. index patchbot                      ACS, or the SH index manager
   2. HEC token patchbot                  ACS, or splunk_httpinput (token to --out)
   3. patchbot as a default search index  admin, ess_admin, ess_analyst
-  4. SOAR app PatchBot + asset patchbot  SOAR REST (and an opt-in smoke test)
-  5. Exploited Vulnerability Response    KV mc_response_templates, Remediate and
-     Plan + investigation type           Verify tasks bound to the PatchBot app;
-     exploited_vulnerability             the type carries the plan
+  4. SOAR apps PatchBot and Perimeter   SOAR REST (and an opt-in smoke test);
+     Firewall, assets patchbot and       both assets take the box URL, access key
+     perimeter_firewall                  and automation token
+  5. Exploited Vulnerability Response    KV mc_response_templates: Contain's block
+     Plan + investigation type           task bound to Perimeter Firewall, Remediate
+     exploited_vulnerability             and Verify to PatchBot; the type carries
+                                         the plan
   6. enable the detection and the        PatchBot - Active Exploitation of Known
      resolve search                      Vulnerability - Rule, PatchBot - ES -
                                          Resolve Verified Investigations
   7. AI SOC analyst opt-in               the detection, preferred plan set
-  8. Guided Response connector           PatchBot on "Ask for approval"
+  8. Guided Response connectors          PatchBot and Perimeter Firewall on "Ask
+                                         for approval"
   9. verify (read-only)
 
 Every step is idempotent and reports OK, SKIP or FAIL. Run --dry-run first.
@@ -165,36 +169,44 @@ def main(argv=None, env=None):
             steps.step_hec(splunkd, acs, rep, out)
         steps.step_role_indexes(splunkd, rep)
 
-    app = asset = None
-    actions = {}
+    # Every SOAR app this TA installs (PatchBot, Perimeter Firewall): {name: (app, asset, actions)}.
+    soar_apps = dict((spec['name'], (None, None, {})) for spec in steps.SOAR_APPS)
     if soar is None:
-        rep.skip('4. SOAR app and asset', 'no SOAR: pass --soar-url with $SOAR_AUTH_TOKEN')
+        rep.skip('4. SOAR apps and assets', 'no SOAR: pass --soar-url with $SOAR_AUTH_TOKEN')
     else:
-        if not args.es_only and soar.can_write:
-            app = steps.step_soar_app(soar, rep)
-            asset = steps.step_soar_asset(soar, rep, app, args.patchbot_url, env.get('PATCHBOT_ACCESS_KEY'),
-                                          env.get('PATCHBOT_AUTOMATION_TOKEN'), not args.patchbot_insecure)
-            if args.soar_smoke_test:
-                steps.step_soar_smoke(soar, rep, app, asset)
+        for spec in steps.SOAR_APPS:
+            if not args.es_only and soar.can_write:
+                app = steps.step_soar_app(soar, rep, spec=spec)
+                asset = steps.step_soar_asset(soar, rep, app, args.patchbot_url, env.get('PATCHBOT_ACCESS_KEY'),
+                                              env.get('PATCHBOT_AUTOMATION_TOKEN'), not args.patchbot_insecure,
+                                              spec=spec)
+                if args.soar_smoke_test:
+                    steps.step_soar_smoke(soar, rep, app, asset, label='4. SOAR smoke test {}'.format(spec['name']))
+                else:
+                    rep.skip('4. SOAR smoke test {}'.format(spec['name']),
+                             'pass --soar-smoke-test to run test connectivity')
             else:
-                rep.skip('4. SOAR smoke test', 'pass --soar-smoke-test to run test connectivity')
-        else:
-            app = soar.find_one('app', steps.SOAR_APP_NAME)
-            asset = soar.find_one('asset', steps.SOAR_ASSET_NAME)
-            (rep.ok if app and asset else rep.fail)('4. SOAR app and asset ({})'.format(soar.name), 'app {}, asset {}'.format(
-                (app or {}).get('id', 'missing'), (asset or {}).get('id', 'missing')))
-        if app and app.get('id') is not None:
-            actions = soar.app_actions(app['id'])
+                app = soar.find_one('app', spec['name'])
+                asset = soar.find_one('asset', spec['asset'])
+                (rep.ok if app and asset else rep.fail)(
+                    '4. SOAR app and asset {} ({})'.format(spec['name'], soar.name), 'app {}, asset {}'.format(
+                        (app or {}).get('id', 'missing'), (asset or {}).get('id', 'missing')))
+            actions = soar.app_actions(app['id']) if app and app.get('id') is not None else {}
+            soar_apps[spec['name']] = (app, asset, actions)
+    app, asset, actions = soar_apps[steps.SOAR_APP_NAME]
+    others = dict((name, triple) for name, triple in soar_apps.items() if name != steps.SOAR_APP_NAME)
 
     if splunkd is not None and not args.soar_only:
         template_id = steps.step_plan(splunkd, rep, app, asset, actions,
-                                      action_ids=steps.parse_action_ids(args.soar_action_ids))
+                                      action_ids=steps.parse_action_ids(args.soar_action_ids), others=others)
         if template_id:
             steps.step_investigation_type(splunkd, rep, template_id)
         steps.step_enable_searches(splunkd, rep)
         if template_id:
             steps.step_triage_detection(splunkd, rep, template_id)
-        steps.step_connector_approval(splunkd, rep, app, asset)
+        for spec in steps.SOAR_APPS:
+            spec_app, spec_asset, _ = soar_apps[spec['name']]
+            steps.step_connector_approval(splunkd, rep, spec_app, spec_asset, spec=spec)
         if not args.dry_run:
             steps.step_verify(splunkd, rep, app)
 

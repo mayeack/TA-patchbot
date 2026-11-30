@@ -161,6 +161,31 @@ CVE-2021-41773 exploitation from one external address; the TA's exploitation rul
 | `vendor_product`, `server_version` | `Apache HTTP Server`, `2.4.49` | vendor_product |
 | `request_time` | ISO 8601 | |
 
+### `pseudoco:patchbot:firewall` — perimeter firewall (CIM Network Traffic, 2.0.14)
+
+PseudoCo Perimeter Firewall, the synthetic perimeter firewall that the Perimeter Firewall SOAR
+connector drives (`soar_apps/perimeter_firewall`, routes under `/api/perimeter` on the box). It
+stands in for a real perimeter firewall such as Cisco Secure Firewall. The response plan's
+Contain task runs its block ip on the finding's `src`.
+
+`event_type`: `block_rule_added` (block ip), `block_rule_removed` (unblock ip),
+`connection_dropped` (a connection from a blocked address, dropped before it reached `dest`; the
+attack console then retries from another address)
+
+| Field | Example | CIM |
+|---|---|---|
+| `src`, `src_ip` | the blocked address, a TEST-NET-3 documentation address | src |
+| `dest`, `dest_port`, `transport` | `web-prod-01`, `80`, `tcp` (`connection_dropped` only) | dest, dest_port, transport |
+| `action` | `blocked`; `allowed` on `block_rule_removed` | action |
+| `rule_id` | `BLK-001-203.0.113.66` | rule_id |
+| `dvc`, `vendor_product` | `pseudoco-perimeter-fw`, `PseudoCo Perimeter Firewall` | dvc, vendor_product |
+| `requested_by`, `reason`, `requested_via` | `es.analyst`, `Exploited Vulnerability Response Plan: Contain`, `splunk_soar` (rule events) | |
+| `investigation_id`, `finding_id` | the ES IDs the block ip run passed | |
+| `http_method`, `uri_path`, `request_time` | the dropped request (`connection_dropped` only) | |
+
+Eventtypes `patchbot_firewall_traffic` (`connection_dropped`; tags `network`, `communicate`) and
+`patchbot_firewall_rule`; macro `patchbot_firewall`.
+
 ### `pseudoco:patchbot:session` — who started PatchBot
 
 `event_type`: `session_started`, `session_ended`, `session_revoked`

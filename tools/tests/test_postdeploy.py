@@ -63,8 +63,9 @@ class FakeStack(object):
         self.triage = {'enabled': json.dumps({OTHER_DETECTION: None}),
                        'settings': json.dumps({OTHER_DETECTION: {'preferred_response_template_id': 'c3c7'}})}
         self.connectors = {'117': {'is_ai_triage_enabled': True, 'actions_ai_triage_status': {'disable user': True}}}
-        self.soar_app = None
-        self.soar_asset = None
+        self.soar_apps = {}            # name -> app record (PatchBot 301, Perimeter Firewall 302)
+        self.soar_assets = {}          # name -> asset record (patchbot 41, perimeter_firewall 42)
+        self.asset_configs = {}
 
     def __call__(self, context, url, method='GET', body=None, headers=None, timeout=120):
         parts = urllib.parse.urlsplit(url)
@@ -87,12 +88,15 @@ class FakeStack(object):
             if route == 'version':
                 return 200, '{"version": "8.8.0.282"}'
             if route == 'app':
-                return 200, json.dumps({'data': [{'id': 301, 'name': 'PatchBot'}]})
+                return 200, json.dumps({'data': [{'id': 301, 'name': 'PatchBot'},
+                                                 {'id': 302, 'name': 'Perimeter Firewall'}]})
             if route == 'asset':
-                return 200, json.dumps({'data': [{'id': 41, 'name': 'patchbot'}]})
-            if route == 'app/301':   # ES 8.8: names only, never the app_action ids
+                return 200, json.dumps({'data': [{'id': 41, 'name': 'patchbot'},
+                                                 {'id': 42, 'name': 'perimeter_firewall'}]})
+            if route in ('app/301', 'app/302'):   # ES 8.8: names only, never the app_action ids
+                names = steps.SOAR_ACTIONS if route == 'app/301' else steps.FIREWALL_ACTIONS
                 return 200, json.dumps({'_pretty_actions': [{'name': a, 'description': '', 'display_name': a}
-                                                            for a in steps.SOAR_ACTIONS]})
+                                                            for a in names]})
             return 404, '{}'
         if path == '/services/data/indexes/patchbot':
             return (200, entry({})) if self.index else (404, '{}')
@@ -163,21 +167,34 @@ class FakeStack(object):
         if path == '/rest/version':
             return 200, '{"version": "8.8.0.282"}'
         if path == '/rest/app' and method == 'GET':
-            return 200, json.dumps({'data': [self.soar_app] if self.soar_app else []})
+            return 200, json.dumps({'data': list(self.soar_apps.values())})
         if path == '/rest/app' and method == 'POST':
-            self.soar_app = {'id': 301, 'name': 'PatchBot', 'app_version': steps.soar_app_version()}
-            return 200, '{"success": true, "id": 301}'
+            import base64
+            import tarfile
+            tgz = base64.b64decode(json.loads(text)['app'])
+            with tarfile.open(fileobj=io.BytesIO(tgz), mode='r:gz') as tar:
+                top = tar.getnames()[0]
+            spec = steps.FIREWALL_SPEC if top == 'perimeter_firewall' else steps.PATCHBOT_SPEC
+            app_id = 302 if spec is steps.FIREWALL_SPEC else 301
+            self.soar_apps[spec['name']] = {'id': app_id, 'name': spec['name'],
+                                            'app_version': steps.soar_app_version(spec)}
+            return 200, json.dumps({'success': True, 'id': app_id})
         if path == '/rest/asset' and method == 'GET':
-            return 200, json.dumps({'data': [self.soar_asset] if self.soar_asset else []})
+            return 200, json.dumps({'data': list(self.soar_assets.values())})
         if path.startswith('/rest/asset') and method == 'POST':
             body = json.loads(text)
-            self.soar_asset = {'id': 41, 'name': body['name'], 'app': body['app']}
-            self.asset_config = body['configuration']
-            return 200, '{"success": true, "id": 41}'
+            asset_id = 42 if body['name'] == steps.FIREWALL_ASSET_NAME else 41
+            self.soar_assets[body['name']] = {'id': asset_id, 'name': body['name'], 'app': body['app']}
+            self.asset_configs[body['name']] = body['configuration']
+            return 200, json.dumps({'success': True, 'id': asset_id})
         if path == '/rest/app_action':
-            return 200, json.dumps({'data': [{'id': i, 'action': a, 'type': t} for i, a, t in (
-                (2793, 'test connectivity', 'test'), (2794, 'patch servers', 'correct'),
-                (2795, 'get change status', 'investigate'), (2796, 'scan toolchain', 'investigate'))]})
+            if str(query.get('_filter_app')) == '302':
+                rows = ((2801, 'test connectivity', 'test'), (2802, 'block ip', 'contain'),
+                        (2803, 'unblock ip', 'correct'))
+            else:
+                rows = ((2793, 'test connectivity', 'test'), (2794, 'patch servers', 'correct'),
+                        (2795, 'get change status', 'investigate'), (2796, 'scan toolchain', 'investigate'))
+            return 200, json.dumps({'data': [{'id': i, 'action': a, 'type': t} for i, a, t in rows]})
         return 404, '{}'
 
     def writes(self):
@@ -212,11 +229,13 @@ class PostdeployTests(unittest.TestCase):
         self.assertEqual(fake.roles['admin']['srchIndexesDefault'], ['main', 'patchbot'])
         self.assertEqual(fake.roles['ess_analyst']['srchIndexesDefault'], 'main')
         # 4: SOAR app and asset
-        self.assertEqual(fake.soar_app['name'], 'PatchBot')
-        self.assertEqual(fake.asset_config, {'base_url': 'https://pseudocoassistant.com',
-                                             'access_key': SECRETS['PATCHBOT_ACCESS_KEY'],
-                                             'automation_token': SECRETS['PATCHBOT_AUTOMATION_TOKEN'],
-                                             'verify_ssl': True})
+        self.assertEqual(sorted(fake.soar_apps), ['PatchBot', 'Perimeter Firewall'])
+        for asset_name in ('patchbot', 'perimeter_firewall'):
+            self.assertEqual(fake.asset_configs[asset_name], {'base_url': 'https://pseudocoassistant.com',
+                                                              'access_key': SECRETS['PATCHBOT_ACCESS_KEY'],
+                                                              'automation_token': SECRETS['PATCHBOT_AUTOMATION_TOKEN'],
+                                                              'verify_ssl': True})
+        self.assertEqual(fake.soar_assets['perimeter_firewall']['app'], 302)
         # 5: plan, bound and encoded; soar_binding never written
         plan = steps.decode_plan(fake.kv[PLAN_KEY])
         self.assertNotIn('soar_binding', json.dumps(plan))
@@ -232,6 +251,11 @@ class PostdeployTests(unittest.TestCase):
         self.assertTrue(all(t['id'] and t['status'] == 'Pending' for _, t in steps.iter_tasks(plan)))
         self.assertIn('format - URL-encoded, actions by name (Mission Control version unknown)', output)
         self.assertEqual(plan['phases'][2]['tasks'][0]['suggestions']['actions'][0]['action'], 'get change status')
+        block = plan['phases'][0]['tasks'][1]['suggestions']['actions']
+        self.assertEqual([(a['name'], a['action'], a['type'], a['app_id'], a['asset'], a['parameters']) for a in block],
+                         [('Block IP (Perimeter Firewall)', 'block ip', 'contain', 302, 42,
+                           [{'reason': 'Exploited Vulnerability Response Plan: Contain'}])])
+        self.assertEqual(plan['phases'][0]['tasks'][0]['suggestions']['actions'], [], 'the scope task stays a read')
         self.assertIn('Contain', fake.kv[PLAN_KEY]['phases'][0]['name'])
         self.assertIn('%20', fake.kv[PLAN_KEY]['phases'][0]['tasks'][0]['name'], 'strings are URL-encoded')
         template_id = plan['template_id']
@@ -252,6 +276,10 @@ class PostdeployTests(unittest.TestCase):
         self.assertEqual(sorted(mine['actions_policy']), sorted(steps.SOAR_ACTIONS))
         self.assertTrue(all(p == {'prompt': {'required': True}} for p in mine['actions_policy'].values()))
         self.assertTrue(all(mine['actions_ai_triage_status'][a] for a in steps.SOAR_ACTIONS))
+        firewall = fake.connectors['302']
+        self.assertEqual((firewall['is_ai_triage_enabled'], firewall['default_asset_id']), (True, '42'))
+        self.assertEqual(sorted(firewall['actions_policy']), sorted(steps.FIREWALL_ACTIONS))
+        self.assertTrue(all(p == {'prompt': {'required': True}} for p in firewall['actions_policy'].values()))
         # secrets: sent where they belong, printed nowhere
         for secret in SECRETS.values():
             self.assertNotIn(secret, output)
@@ -327,11 +355,14 @@ class PostdeployTests(unittest.TestCase):
         self.assertIn('no SOAR action id', output)
         self.assertEqual(fake.kv[PLAN_KEY]['phases'][1]['tasks'][0]['suggestions']['actions'], [])
         code, output = run_main(fake, '--stack', ARGS[1], '--es-only', '--soar-action-ids',
-                                'patch servers=2794, get change status=2795', env=no_soar)
+                                'patch servers=2794, get change status=2795, block ip=2802', env=no_soar)
         self.assertNotIn('no SOAR action id', output)
         remediate = fake.kv[PLAN_KEY]['phases'][1]['tasks'][0]['suggestions']['actions'][0]
         self.assertEqual((remediate['action'], remediate['type'], remediate['app_id'], remediate['asset']),
                          ('2794', 'patch servers', 301, 41))
+        block = fake.kv[PLAN_KEY]['phases'][0]['tasks'][1]['suggestions']['actions'][0]
+        self.assertEqual((block['action'], block['type'], block['name'], block['app_id'], block['asset']),
+                         ('2802', 'block ip', 'block ip - Perimeter Firewall', 302, 42))
 
     def test_es86_plan_is_plain_text_with_actions_by_name(self):
         """ES 8.6.1 (Mission Control 6.6.1, stg-shw-624c43e19acd01, 2026-11-23) shows URL-encoded plan text

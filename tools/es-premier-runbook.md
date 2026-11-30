@@ -15,11 +15,11 @@ paired SOAR `prd-shw-d070e3c77d469c` (8.8.0), expiring 2026-11-22.
 | 1 | Index `patchbot` | ACS, or the search head index manager | Settings > Indexes > New Index |
 | 2 | HEC token `patchbot` (index `patchbot` only) | ACS, or `splunk_httpinput` | Settings > Data inputs > HTTP Event Collector |
 | 3 | `patchbot` as a default search index of admin, ess_admin, ess_analyst | yes (never widens allowed indexes) | Settings > Roles > Indexes > Default |
-| 4 | SOAR app **PatchBot** and asset `patchbot` | SOAR REST | SOAR > Apps > Install App, then Configure New Asset |
+| 4 | SOAR apps **PatchBot** and **Perimeter Firewall**, assets `patchbot` and `perimeter_firewall` | SOAR REST | SOAR > Apps > Install App, then Configure New Asset |
 | 5 | Exploited Vulnerability Response Plan, and investigation type `exploited_vulnerability` carrying it | KV + Mission Control API | see R3 |
 | 6 | Enable the detection and the resolve search | yes | ES > Content management; Settings > Searches, reports, and alerts |
 | 7 | AI SOC analyst on for the detection, with the plan as its preferred plan | `es_ai_settings` `ai_triage_detections` | Configure > AI > AI SOC analyst > Detections |
-| 8 | PatchBot connector on "Ask for approval", default asset `patchbot` | `es_ai_settings` `ai_triage_connectors` | Configure > AI > AI SOC analyst > Connectors |
+| 8 | PatchBot and Perimeter Firewall connectors on "Ask for approval", default assets `patchbot` and `perimeter_firewall` | `es_ai_settings` `ai_triage_connectors` | Configure > AI > AI SOC analyst > Connectors |
 | 9 | Verify | read-only | R5 |
 
 The two searches ship disabled. The detection names `exploited_vulnerability`, and ES reports a
@@ -99,8 +99,9 @@ afterwards. It never runs patch servers.
   - **Earlier Mission Control (ES 8.5)**: every string URL-encoded, actions bound by name.
   - A live plan an older TA wrote URL-encoded is decoded before a plain-text reseed, so the
     actions an analyst attached still match their tasks.
-  - `soar_binding` becomes real `suggestions.actions[]`: Remediate gets **patch servers**, Verify
-    gets **get change status**, each with the tenant's app and asset IDs. Actions an analyst
+  - `soar_binding` becomes real `suggestions.actions[]`: Contain's block task gets Perimeter
+    Firewall's **block ip**, Remediate gets **patch servers**, Verify gets **get change status**,
+    each with the tenant's app and asset IDs. Actions an analyst
     attached in the ES UI survive a re-run.
 - **Investigation type** (step 5): Mission Control `v1/investigationtypes`, read first. It is
   created with the plan, or the plan is added to the type's `response_template_ids` with every
@@ -108,8 +109,8 @@ afterwards. It never runs patch servers.
 - **AI SOC analyst** (step 7): `es_ai_settings/ai_triage_detections`. The script merges
   `enabled["PatchBot - Active Exploitation of Known Vulnerability - Rule+TA-patchbot"] = null`
   and `settings[...].preferred_response_template_id = <plan>`; every other detection is kept.
-- **Connector** (step 8): `es_ai_settings/ai_triage_connectors`, entry keyed by the PatchBot SOAR
-  app ID. The script sets `is_ai_triage_enabled = true`, every PatchBot action to true in
+- **Connectors** (step 8): `es_ai_settings/ai_triage_connectors`, one entry per app (PatchBot,
+  Perimeter Firewall), keyed by its SOAR app ID. The script sets `is_ai_triage_enabled = true`, every action of the app to true in
   `actions_ai_triage_status` and to `{"prompt": {"required": true}}` in `actions_policy` (the UI's
   "Ask for approval"), and `default_asset_id` to the asset. Other connectors are untouched.
   Installing an app on SOAR adds it to this list on its own, with the agent off.
@@ -124,7 +125,8 @@ afterwards. It never runs patch servers.
    Default.
 4. **SOAR**: Apps > Install App > `soar_apps/patchbot.tgz`. Then Configure New Asset `patchbot`
    with `base_url`, `access_key`, `automation_token` and `verify_ssl`, and run Test
-   Connectivity.
+   Connectivity. Do the same with `soar_apps/perimeter_firewall.tgz` and the asset
+   `perimeter_firewall`, with the same four values.
 5. **Plan and type**: the plan is a KV record, so it has no Splunk Web form. Either run
    `python3 tools/postdeploy.py --es-only ...` from a host that reaches :8089, or build the
    record with `tools/postdeploy_steps.py`: `load_plan()`, then `bind_actions(...)` with the
@@ -134,16 +136,18 @@ afterwards. It never runs patch servers.
    (header `X-Splunk-Form-Key` from the `splunkweb_csrf_token_<port>` cookie). After that:
    Configure > Findings and investigations > Investigation types > New, name
    `exploited_vulnerability`, assign **Exploited Vulnerability Response Plan**. In the plan,
-   add the PatchBot actions to the Remediate task (patch servers) and the Verify task (get
-   change status).
+   add Perimeter Firewall's block ip to the Contain task **Block the source address**, and the
+   PatchBot actions to the Remediate task (patch servers) and the Verify task (get change
+   status).
 6. **Searches**: ES > Content management > enable **PatchBot - Active Exploitation of Known
    Vulnerability - Rule**. Settings > Searches, reports, and alerts (app TA-patchbot) > enable
    **PatchBot - ES - Resolve Verified Investigations**.
 7. **AI SOC analyst**: Configure > AI > AI SOC analyst > Detections. Set the filter "AI triage
    status" to All, then use the rule's pencil: Agent triage On, response plan Exploited
    Vulnerability Response Plan.
-8. **Connector**: Configure > AI > AI SOC analyst > Connectors > PatchBot. Enable it, tick its
-   four actions, set each to **Ask for approval**, and set the default asset `patchbot`.
+8. **Connectors**: Configure > AI > AI SOC analyst > Connectors > PatchBot. Enable it, tick its
+   four actions, set each to **Ask for approval**, and set the default asset `patchbot`. Then the
+   same for Perimeter Firewall: its three actions, default asset `perimeter_firewall`.
 
 ## R4. Permissions
 
@@ -258,5 +262,6 @@ check the verify events on a stack:
   connector off. Delete the plan in the ES UI if wanted. Existing findings and investigations are
   unaffected. The investigation type cannot be deleted through Mission Control's API (DELETE
   answers 405).
-- SOAR: delete the `patchbot` asset and the PatchBot app.
+- SOAR: delete the `patchbot` and `perimeter_firewall` assets and the PatchBot and Perimeter
+  Firewall apps.
 - Splunk: delete the `patchbot` HEC token. The index can stay.
