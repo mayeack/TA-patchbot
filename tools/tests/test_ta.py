@@ -473,6 +473,18 @@ class DashboardTests(unittest.TestCase):
                                   'Prod patches with approval', 'PatchBot sessions'])
         self.assertEqual(len(set(pos[k]['y'] for k in scores)), 1)
 
+    def test_home_names_the_app(self):
+        # 2.0.6 renamed the app (label, manifest title, home title); 2.0.7 the home's heading and description.
+        root, d = studio(HOME)
+        self.assertEqual(root.find('label').text, 'Agentic Patch Ops')
+        self.assertEqual(d['title'], 'Agentic Patch Ops')
+        for text in (root.find('description').text, d['description']):
+            self.assertEqual(text, 'Home: one card per Agentic Patch Ops dashboard with a live count, and the scoreboard')
+        headings = [v['options']['markdown'] for v in d['visualizations'].values()
+                    if v.get('type') == 'splunk.markdown' and v['options'].get('markdown', '').startswith('# ')]
+        self.assertEqual(len(headings), 1, headings)
+        self.assertTrue(headings[0].startswith('# Agentic Patch Ops\n'), headings[0][:40])
+
     @staticmethod
     def _query(d, key):
         ds = d['dataSources'][key]

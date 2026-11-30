@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 2.0.6  
+Version: 2.0.7  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -255,7 +255,7 @@ python3 -I -m unittest discover -s tools/tests     # conf, SPL, dashboard, resol
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-<version>.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.6.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.7.tgz --included-tags cloud
 ```
 
 `tools/`, its tests and `soar_apps/` are never in the TA package. The
@@ -274,6 +274,15 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 (`mc_incident_types`) by hand if needed.
 
 ## Changelog
+
+### v2.0.7 (2026-11-29)
+
+- CHANGED: the home dashboard finishes the rename: its heading and its
+  description now say **Agentic Patch Ops** instead of PatchBot, so the
+  home no longer shows two names one above the other. The text that means
+  the agent ("what PseudoCo Assistant's PatchBot sends", "Every tool call
+  PatchBot made") and the PatchBot index, searches and SOAR connector keep
+  their names.
 
 ### v2.0.6 (2026-11-29)
 
