@@ -562,6 +562,67 @@ CVE-2021-41773 exploitation from one external address; the TA's exploitation rul
 </tr>
 </tbody>
 </table></div>
+<h3 id="pseudocopatchbotfirewall-perimeter-firewall-cim-network-traffic-2014"><code>pseudoco:patchbot:firewall</code> — perimeter firewall (CIM Network Traffic, 2.0.14)</h3>
+<p>PseudoCo Perimeter Firewall, the synthetic perimeter firewall that the Perimeter Firewall SOAR
+connector drives (<code>soar_apps/perimeter_firewall</code>, routes under <code>/api/perimeter</code> on the box). It
+stands in for a real perimeter firewall such as Cisco Secure Firewall. The response plan's
+Contain task runs its block ip on the finding's <code>src</code>.</p>
+<p><code>event_type</code>: <code>block_rule_added</code> (block ip), <code>block_rule_removed</code> (unblock ip),
+<code>connection_dropped</code> (a connection from a blocked address, dropped before it reached <code>dest</code>; the
+attack console then retries from another address)</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Example</th>
+<th>CIM</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>src</code>, <code>src_ip</code></td>
+<td>the blocked address, a TEST-NET-3 documentation address</td>
+<td>src</td>
+</tr>
+<tr>
+<td><code>dest</code>, <code>dest_port</code>, <code>transport</code></td>
+<td><code>web-prod-01</code>, <code>80</code>, <code>tcp</code> (<code>connection_dropped</code> only)</td>
+<td>dest, dest_port, transport</td>
+</tr>
+<tr>
+<td><code>action</code></td>
+<td><code>blocked</code>; <code>allowed</code> on <code>block_rule_removed</code></td>
+<td>action</td>
+</tr>
+<tr>
+<td><code>rule_id</code></td>
+<td><code>BLK-001-203.0.113.66</code></td>
+<td>rule_id</td>
+</tr>
+<tr>
+<td><code>dvc</code>, <code>vendor_product</code></td>
+<td><code>pseudoco-perimeter-fw</code>, <code>PseudoCo Perimeter Firewall</code></td>
+<td>dvc, vendor_product</td>
+</tr>
+<tr>
+<td><code>requested_by</code>, <code>reason</code>, <code>requested_via</code></td>
+<td><code>es.analyst</code>, <code>Exploited Vulnerability Response Plan: Contain</code>, <code>splunk_soar</code> (rule events)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>investigation_id</code>, <code>finding_id</code></td>
+<td>the ES IDs the block ip run passed</td>
+<td></td>
+</tr>
+<tr>
+<td><code>http_method</code>, <code>uri_path</code>, <code>request_time</code></td>
+<td>the dropped request (<code>connection_dropped</code> only)</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p>Eventtypes <code>patchbot_firewall_traffic</code> (<code>connection_dropped</code>; tags <code>network</code>, <code>communicate</code>) and
+<code>patchbot_firewall_rule</code>; macro <code>patchbot_firewall</code>.</p>
 <h3 id="pseudocopatchbotsession-who-started-patchbot"><code>pseudoco:patchbot:session</code> — who started PatchBot</h3>
 <p><code>event_type</code>: <code>session_started</code>, <code>session_ended</code>, <code>session_revoked</code></p>
 <div class="table-wrap"><table>

@@ -7,3 +7,4 @@ __pycache__/
 # The SOAR connector package is committed so it can be downloaded and dropped
 # into SOAR (Apps > Install App); tools/soar/build.py rebuilds it reproducibly.
 !soar_apps/patchbot.tgz
+!soar_apps/perimeter_firewall.tgz

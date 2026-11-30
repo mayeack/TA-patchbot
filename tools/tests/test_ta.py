@@ -37,7 +37,7 @@ DASHBOARDS = [('patchbot_exposure_pipeline', 'Exposure and Patch Pipeline'),
               ('patchbot_tool_policy', 'Tool-Call Policy'),
               ('patchbot_tool_calls', 'Agent Tool Calls'),
               ('patchbot_change_chain', 'Change Chain')]
-SOURCETYPES = ['vuln', 'finding', 'change', 'patch', 'tool', 'session', 'estate', 'mcp_scan', 'web']
+SOURCETYPES = ['vuln', 'finding', 'change', 'patch', 'tool', 'session', 'estate', 'mcp_scan', 'web', 'firewall']
 # The four 1.x rules ship enabled; the 2.0 exploitation rule ships disabled
 # (tools/postdeploy.py enables it once its investigation type exists).
 ENABLED_RULES = ['PatchBot - Vulnerability Remediation Required - Rule',
@@ -240,7 +240,8 @@ class ConfTests(unittest.TestCase):
                     'patchbot_tool_call': set(), 'patchbot_tool_denied': set(),
                     'patchbot_finding_lifecycle': set(), 'patchbot_estate_change': set(),
                     'patchbot_mcp_finding': {'report', 'vulnerability'}, 'patchbot_mcp_scan': set(),
-                    'patchbot_web': {'web'}}
+                    'patchbot_web': {'web'}, 'patchbot_firewall_traffic': {'network', 'communicate'},
+                    'patchbot_firewall_rule': set()}
         self.assertEqual(sorted(eventtypes), sorted(expected))
         self.assertIn('decision="deny"', eventtypes['patchbot_tool_denied']['search'])
         for name, cim in expected.items():
@@ -597,7 +598,10 @@ class ExploitAndResolveTests(unittest.TestCase):
         for name in ('patch servers', 'get change status', 'scan toolchain', 'operator', 'investigation_id',
                      'finding_id', 'requested_by', 'block the source address'):
             self.assertIn(name, steps)
-        self.assertEqual(st['action.notable.param.recommended_actions'], 'patch servers,get change status,scan toolchain')
+        self.assertEqual(st['action.notable.param.recommended_actions'],
+                         'block ip,patch servers,get change status,scan toolchain')
+        self.assertNotIn('by hand', st['action.notable.param.rule_description'])
+        self.assertIn('Perimeter Firewall -> block ip', steps)
 
     def test_exploit_rule_search(self):
         search = self.rule['search']
@@ -689,8 +693,11 @@ class ExploitAndResolveTests(unittest.TestCase):
         self.assertEqual(plan['origin'], {'id': 'TA-patchbot', 'name': 'TA-patchbot', 'version': 1})
         self.assertNotEqual(plan['template_id'], other['template_id'])
         self.assertRegex(plan['template_id'], r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
-        manifest = read_json(os.path.join(REPO, 'soar_apps', 'patchbot', 'patchbot.json'))
-        offered = dict((a['action'], a) for a in manifest['actions'])
+        offered = {}
+        for key, app_name in (('patchbot', 'PatchBot'), ('perimeter_firewall', 'Perimeter Firewall')):
+            manifest = read_json(os.path.join(REPO, 'soar_apps', key, key + '.json'))
+            self.assertEqual(manifest['name'], app_name)
+            offered[(app_name, key)] = dict((a['action'], a) for a in manifest['actions'])
         bindings = {}
         for phase in plan['phases']:
             self.assertTrue(2 <= len(phase['tasks']) <= 3, phase['name'])
@@ -705,16 +712,22 @@ class ExploitAndResolveTests(unittest.TestCase):
                     self.assertEqual(set(s), {'name', 'description', 'spl'})
                     self.assertTrue(MACRO_RE.search(s['spl']), s['name'])
                 for b in sugg.get('soar_binding', []):
-                    self.assertEqual((b['app_name'], b['asset_name']), ('PatchBot', 'patchbot'))
-                    self.assertIn(b['action'], offered)
-                    self.assertEqual(b['type'], offered[b['action']]['type'])
+                    app_actions = offered[(b['app_name'], b['asset_name'])]
+                    self.assertIn(b['action'], app_actions)
+                    self.assertEqual(b['type'], app_actions[b['action']]['type'])
                     for params in b['parameters']:
-                        self.assertFalse(set(params) - set(offered[b['action']]['parameters']), b['action'])
-                    bindings[phase['name']] = b['action']
-        self.assertEqual(bindings, {'Remediate': 'patch servers', 'Verify': 'get change status'})
+                        self.assertFalse(set(params) - set(app_actions[b['action']]['parameters']), b['action'])
+                    bindings[(phase['name'], task['name'])] = (b['app_name'], b['action'])
+        self.assertEqual(bindings, {
+            ('Contain', 'Block the source address'): ('Perimeter Firewall', 'block ip'),
+            ('Remediate', 'Patch every affected server through PatchBot'): ('PatchBot', 'patch servers'),
+            ('Verify', 'Get the production change approved'): ('PatchBot', 'get change status')})
         block = plan['phases'][0]['tasks'][1]
-        self.assertTrue(block['is_note_required'])
-        self.assertIn('by hand', block['description'])
+        self.assertFalse(block['is_note_required'], 'the block ip action run is the record')
+        self.assertNotIn('by hand', block['description'])
+        self.assertIn('block ip', block['description'])
+        self.assertTrue(any('`patchbot_firewall`' in s['spl'] for s in block['suggestions']['searches']))
+        self.assertNotIn('by hand', plan['description'])
 
 
 if __name__ == '__main__':

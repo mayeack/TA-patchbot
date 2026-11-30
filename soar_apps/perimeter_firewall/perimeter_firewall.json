@@ -1,0 +1,441 @@
+{
+    "appid": "3c7faa90-2146-45ca-b14e-d93dedd88f6e",
+    "name": "Perimeter Firewall",
+    "description": "Blocks and unblocks an outside IP address at PseudoCo Perimeter Firewall, the synthetic perimeter firewall of the Splunk-first Agentic Patch Ops labs, standing in for a real one such as Cisco Secure Firewall. A blocked address's connections are dropped before they reach the estate's web servers, and every rule change and dropped connection reaches Splunk. Not a simulator: results carry simulated=false. Built for the Exploited Vulnerability Response Plan's Contain task (TA-patchbot 2.0).",
+    "type": "firewall",
+    "product_vendor": "PseudoCo",
+    "product_name": "Perimeter Firewall",
+    "product_version_regex": ".*",
+    "publisher": "Splunk",
+    "package_name": "phantom_perimeter_firewall",
+    "main_module": "perimeter_firewall_connector.py",
+    "license": "Copyright (c) 2026 Splunk Inc. Licensed under the Apache License 2.0.",
+    "app_version": "1.0.0",
+    "utctime_updated": "2026-11-30T16:00:00.000000Z",
+    "python_version": "3.9, 3.13",
+    "min_phantom_version": "6.3.0",
+    "fips_compliant": false,
+    "logo": "logo_perimeter_firewall.svg",
+    "logo_dark": "logo_perimeter_firewall_dark.svg",
+    "app_wizard_version": "1.0.0",
+    "configuration": {
+        "base_url": {
+            "description": "PseudoCo Assistant box URL, for example https://pseudocoassistant.com (the firewall's routes are under /api/perimeter)",
+            "data_type": "string",
+            "required": true,
+            "order": 0
+        },
+        "access_key": {
+            "description": "PseudoCo room access key (HTTP Basic password)",
+            "data_type": "password",
+            "required": true,
+            "order": 1
+        },
+        "automation_token": {
+            "description": "The box's automation token (PATCHBOT_AUTOMATION_TOKEN; sent as X-Perimeter-Automation-Token)",
+            "data_type": "password",
+            "required": true,
+            "order": 2
+        },
+        "verify_ssl": {
+            "description": "Verify the box's TLS certificate",
+            "data_type": "boolean",
+            "required": false,
+            "default": true,
+            "order": 3
+        }
+    },
+    "actions": [
+        {
+            "action": "test connectivity",
+            "identifier": "test_connectivity",
+            "description": "Check the asset against the perimeter firewall's API (GET /health with both credentials)",
+            "type": "test",
+            "read_only": true,
+            "parameters": {},
+            "output": [],
+            "versions": "EQ(*)"
+        },
+        {
+            "action": "block ip",
+            "identifier": "block_ip",
+            "description": "Block an outside IP address at the perimeter: its connections are dropped before they reach the estate. Blocking an address that is already blocked keeps its first rule",
+            "verbose": "Adds a deny rule on PseudoCo Perimeter Firewall for one IPv4 or IPv6 address. A network, a host name, or an unspecified, loopback or multicast address is refused. The rule and every connection it drops are pseudoco:patchbot:firewall events in Splunk, carrying the ES investigation and finding IDs when given.",
+            "type": "contain",
+            "read_only": false,
+            "undo": "unblock ip",
+            "parameters": {
+                "ip": {
+                    "description": "IP address to block, for example 203.0.113.66 (the finding's src)",
+                    "data_type": "string",
+                    "required": true,
+                    "primary": true,
+                    "contains": [
+                        "ip"
+                    ],
+                    "order": 0
+                },
+                "investigation_id": {
+                    "description": "ES investigation ID (ES-00042) the block is for; the firewall's events carry it",
+                    "data_type": "string",
+                    "required": false,
+                    "contains": [
+                        "splunk es investigation id"
+                    ],
+                    "order": 1
+                },
+                "finding_id": {
+                    "description": "ES finding ID the block is for",
+                    "data_type": "string",
+                    "required": false,
+                    "contains": [
+                        "splunk es finding id"
+                    ],
+                    "order": 2
+                },
+                "requested_by": {
+                    "description": "Who approved this action in ES (recorded on the rule)",
+                    "data_type": "string",
+                    "required": false,
+                    "contains": [
+                        "user name"
+                    ],
+                    "order": 3
+                },
+                "reason": {
+                    "description": "Free-text reason recorded on the rule (up to 200 characters)",
+                    "data_type": "string",
+                    "required": false,
+                    "order": 4
+                }
+            },
+            "output": [
+                {
+                    "data_path": "action_result.parameter.ip",
+                    "data_type": "string",
+                    "contains": [
+                        "ip"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.investigation_id",
+                    "data_type": "string",
+                    "contains": [
+                        "splunk es investigation id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.finding_id",
+                    "data_type": "string",
+                    "contains": [
+                        "splunk es finding id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.requested_by",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.reason",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.ip",
+                    "data_type": "string",
+                    "contains": [
+                        "ip"
+                    ],
+                    "column_name": "IP",
+                    "column_order": 0
+                },
+                {
+                    "data_path": "action_result.data.*.rule_id",
+                    "data_type": "string",
+                    "column_name": "Rule",
+                    "column_order": 1,
+                    "example_values": [
+                        "BLK-001-203.0.113.66"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.blocked_at",
+                    "data_type": "string",
+                    "column_name": "Blocked",
+                    "column_order": 2
+                },
+                {
+                    "data_path": "action_result.data.*.already_blocked",
+                    "data_type": "boolean",
+                    "column_name": "Already blocked",
+                    "column_order": 3
+                },
+                {
+                    "data_path": "action_result.data.*.requested_by",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.investigation_id",
+                    "data_type": "string",
+                    "contains": [
+                        "splunk es investigation id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.finding_id",
+                    "data_type": "string",
+                    "contains": [
+                        "splunk es finding id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.reason",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.firewall",
+                    "data_type": "string",
+                    "example_values": [
+                        "PseudoCo Perimeter Firewall"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.simulated",
+                    "data_type": "boolean"
+                },
+                {
+                    "data_path": "action_result.summary.ip",
+                    "data_type": "string",
+                    "contains": [
+                        "ip"
+                    ]
+                },
+                {
+                    "data_path": "action_result.summary.rule_id",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.firewall",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.simulated",
+                    "data_type": "boolean"
+                },
+                {
+                    "data_path": "action_result.summary.already_blocked",
+                    "data_type": "boolean"
+                },
+                {
+                    "data_path": "action_result.summary.blocked_at",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.status",
+                    "data_type": "string",
+                    "example_values": [
+                        "success",
+                        "failed"
+                    ]
+                },
+                {
+                    "data_path": "action_result.message",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "summary.total_objects",
+                    "data_type": "numeric",
+                    "example_values": [
+                        1
+                    ]
+                },
+                {
+                    "data_path": "summary.total_objects_successful",
+                    "data_type": "numeric",
+                    "example_values": [
+                        1
+                    ]
+                }
+            ],
+            "render": {
+                "type": "table",
+                "width": 12,
+                "height": 5,
+                "title": "Block IP"
+            },
+            "versions": "EQ(*)"
+        },
+        {
+            "action": "unblock ip",
+            "identifier": "unblock_ip",
+            "description": "Remove the perimeter block on an IP address",
+            "type": "correct",
+            "read_only": false,
+            "undo": "block ip",
+            "parameters": {
+                "ip": {
+                    "description": "IP address to unblock, for example 203.0.113.66",
+                    "data_type": "string",
+                    "required": true,
+                    "primary": true,
+                    "contains": [
+                        "ip"
+                    ],
+                    "order": 0
+                },
+                "requested_by": {
+                    "description": "Who approved this action in ES",
+                    "data_type": "string",
+                    "required": false,
+                    "contains": [
+                        "user name"
+                    ],
+                    "order": 1
+                },
+                "reason": {
+                    "description": "Free-text reason recorded with the removal (up to 200 characters)",
+                    "data_type": "string",
+                    "required": false,
+                    "order": 2
+                }
+            },
+            "output": [
+                {
+                    "data_path": "action_result.parameter.ip",
+                    "data_type": "string",
+                    "contains": [
+                        "ip"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.requested_by",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.parameter.reason",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.ip",
+                    "data_type": "string",
+                    "contains": [
+                        "ip"
+                    ],
+                    "column_name": "IP",
+                    "column_order": 0
+                },
+                {
+                    "data_path": "action_result.data.*.rule_id",
+                    "data_type": "string",
+                    "column_name": "Rule",
+                    "column_order": 1,
+                    "example_values": [
+                        "BLK-001-203.0.113.66"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.blocked_at",
+                    "data_type": "string",
+                    "column_name": "Was blocked",
+                    "column_order": 2
+                },
+                {
+                    "data_path": "action_result.data.*.requested_by",
+                    "data_type": "string",
+                    "contains": [
+                        "user name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.investigation_id",
+                    "data_type": "string",
+                    "contains": [
+                        "splunk es investigation id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.finding_id",
+                    "data_type": "string",
+                    "contains": [
+                        "splunk es finding id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.reason",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.firewall",
+                    "data_type": "string",
+                    "example_values": [
+                        "PseudoCo Perimeter Firewall"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.simulated",
+                    "data_type": "boolean"
+                },
+                {
+                    "data_path": "action_result.summary.ip",
+                    "data_type": "string",
+                    "contains": [
+                        "ip"
+                    ]
+                },
+                {
+                    "data_path": "action_result.summary.rule_id",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.firewall",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.summary.simulated",
+                    "data_type": "boolean"
+                },
+                {
+                    "data_path": "action_result.status",
+                    "data_type": "string",
+                    "example_values": [
+                        "success",
+                        "failed"
+                    ]
+                },
+                {
+                    "data_path": "action_result.message",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "summary.total_objects",
+                    "data_type": "numeric",
+                    "example_values": [
+                        1
+                    ]
+                },
+                {
+                    "data_path": "summary.total_objects_successful",
+                    "data_type": "numeric",
+                    "example_values": [
+                        1
+                    ]
+                }
+            ],
+            "render": {
+                "type": "table",
+                "width": 12,
+                "height": 5,
+                "title": "Unblock IP"
+            },
+            "versions": "EQ(*)"
+        }
+    ]
+}
