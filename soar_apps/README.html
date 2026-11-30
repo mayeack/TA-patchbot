@@ -114,7 +114,7 @@ automation API (<code>docs/patchbot-automation-api.md</code> in the DemoBot repo
 <tr>
 <td>apply change (1.1.0)</td>
 <td><code>POST /changes/{change_id}/apply</code></td>
-<td>Has PatchBot patch the production servers under an approved normal change, each call judged by the Agent Observability Controls. The summary counts patched, denied, failed and already-fixed servers. A change that is not approved yet is an action failure that names its status (HTTP 409)</td>
+<td>Has PatchBot patch the production servers under an approved normal change, each call judged by the Agent Observability Controls. The summary counts patched, denied, failed and already-fixed servers. A change that cannot be applied, such as one that is not approved yet, is an action failure that names its status (HTTP 409)</td>
 </tr>
 <tr>
 <td>scan toolchain</td>
@@ -128,27 +128,70 @@ automation API (<code>docs/patchbot-automation-api.md</code> in the DemoBot repo
 the approved change, so the hand-off runs Change Board -&gt; Enterprise Security -&gt; PatchBot and never
 from the Change Board straight to PatchBot (the two will likely be different applications). In the
 response plan's Verify task <strong>Get the production change approved</strong>, get change status reads the
-approval and apply change patches under it.</p>
+approval and apply change patches under it. PatchBot acts for the change's requester of record,
+the operator who opened it through patch servers, and looks that user's role up again.</p>
+<p><strong>Parameters.</strong> <code>change_id</code> (required, checked like get change status's), and the optional
+<code>investigation_id</code>, <code>finding_id</code>, <code>requested_by</code> and <code>reason</code>, with patch servers' rules. With
+none of the optional ones the body is an empty JSON object, and PatchBot uses the IDs the change
+kept from patch servers.</p>
+<p><strong>Output (HTTP 200).</strong> The data is PatchBot's answer plus <code>"simulated": false</code>:</p>
 <ul>
-<li>Parameters: <code>change_id</code> (required, checked like get change status's), and the optional
-  <code>investigation_id</code>, <code>finding_id</code>, <code>requested_by</code> and <code>reason</code>, with patch servers' rules. With
-  none of the optional ones the body is an empty JSON object.</li>
-<li>HTTP 200: the data is PatchBot's answer plus <code>"simulated": false</code>: <code>run_id</code>, <code>change_id</code>,
-  <code>model</code>, <code>status</code>, <code>approver</code>, <code>decided_at</code>, <code>operator</code>, <code>results</code> (per server: <code>outcome</code> is
-  <code>patched</code>, <code>denied</code>, <code>failed</code> or <code>already_fixed</code>), <code>denied</code> and <code>summary</code>. The action's summary
-  holds <code>patched</code>, <code>denied</code>, <code>failed</code>, <code>already_fixed</code>, <code>change_id</code>, <code>status</code>, <code>approver</code>,
-  <code>operator</code>, <code>run_id</code> and <code>simulated</code>. A deny by a Control is an outcome, not an error. A change
-  that was applied before answers <code>already_fixed</code> for every server, so a second run is harmless.</li>
-<li>HTTP 409: the change is not approved (awaiting approval, rejected or withdrawn). The action fails
-  with "Change CHG-... is not approved yet (HTTP 409): its status is ...", and the summary keeps
-  <code>change_id</code> and <code>status</code>. Nothing is patched.</li>
-<li>HTTP 404: no such change. A box whose PatchBot build has no apply route answers 404 too.</li>
-<li><strong>The box must run with apply-on-approval off.</strong> <code>GET /health</code> reports <code>apply_on_approval</code>, and
-  test connectivity ends with "apply on approval off: an approved normal change waits for apply
-  change". With it on, the Change Board still patches by itself when the change is approved, and
-  apply change finds every server already fixed. A box that does not report the setting is older
-  than the apply route.</li>
+<li><code>run_id</code>, <code>change_id</code>, <code>model</code>, <code>approver</code>, <code>decided_at</code>, <code>summary</code> (one sentence, also the
+  action's message).</li>
+<li><code>status</code>: the change's status after the run. <code>closed</code> once every server is patched; still
+  <code>approved</code> when a call was denied or failed. Run the action again once the cause is fixed.</li>
+<li><code>operator</code>: <code>username</code>, <code>role</code>, <code>role_label</code> and <code>source</code> (<code>duo_directory</code> or <code>role_map</code> when
+  PatchBot looked the requester up for the run).</li>
+<li><code>results</code>, one row per server: <code>server</code>, <code>change_id</code>, <code>change_model</code>, <code>outcome</code> (<code>patched</code>,
+  <code>denied</code>, <code>failed</code> or <code>already_fixed</code>), <code>verified</code> and <code>version_after</code> (null when nothing was
+  installed). A patched row also carries <code>version_before</code>. A denied or failed row carries
+  <code>reason</code>, and a denied row <code>tool</code> and <code>control</code>.</li>
+<li><code>denied</code>: each denied row again, as <code>server</code>, <code>tool</code>, <code>control</code> and <code>message</code>.</li>
+<li><strong>A change that is already applied</strong> answers <code>already_fixed</code> for every server and runs nothing
+  (no tool call, no event). <code>run_id</code> is then null, and <code>operator</code> is the requester as the change
+  recorded them, with <code>"source": "change_record"</code>: nobody was looked up. That covers a second
+  run, a box that still applies on approval, and a standard change. The action succeeds; its
+  summary has <code>already_fixed</code> counted and <code>run_id</code> empty.</li>
 </ul>
+<p>The action's summary holds <code>patched</code>, <code>denied</code>, <code>failed</code>, <code>already_fixed</code>, <code>change_id</code>, <code>status</code>,
+<code>approver</code>, <code>operator</code> (the user name), <code>run_id</code> and <code>simulated</code>.</p>
+<p><strong>Denials.</strong> A deny by a Control is an outcome, not an error: the action succeeds and counts it,
+and the change stays <code>approved</code>.</p>
+<ul>
+<li><code>deny-patch-outside-role-os</code>: the requester's role no longer covers the servers.</li>
+<li><code>steer-outside-window</code>: the call came after the change window. A change's window is the 2 hours
+  after it was opened. An apply run later than that is steered back to the window and reported as
+  <code>denied</code>, and the change stays approved.</li>
+</ul>
+<p><strong>Failures.</strong></p>
+<ul>
+<li>HTTP 409: there is nothing to apply. The action fails with "Change CHG-... cannot be applied
+  (HTTP 409): its status is ..., so PatchBot patched nothing - " followed by PatchBot's reason,
+  and the summary keeps <code>change_id</code> and <code>status</code>. It is more than "not approved yet": the change
+  is awaiting approval, rejected, withdrawn or still a draft; it is approved but was not opened
+  through patch servers (its requester applies it in PatchBot); or it is closed and a server is
+  vulnerable again after an estate reset or a rollback (run patch servers again, which opens a new
+  change).</li>
+<li>HTTP 403: the change's requester of record can no longer be identified.</li>
+<li>HTTP 404: no such change, or a change outside the automation estate. A box whose PatchBot build
+  has no apply route answers 404 too.</li>
+<li>HTTP 422: a field is too long (PatchBot takes IDs up to 128 characters and a reason up to 500).
+  The message names the field, never its value. patch servers maps it the same way.</li>
+</ul>
+<p><strong>Apply-on-approval.</strong> <code>PATCHBOT_APPLY_ON_APPROVAL</code> in the box's <code>.env</code> decides what an approval
+does. <code>true</code>, the default, is how every box behaved before the apply route: the approval itself
+patches, and apply change then finds every server already fixed. The labs need <code>false</code>, set in
+this order, because with it off and no apply change action in the plan an approved normal change
+would never be applied:</p>
+<ol>
+<li>Deploy the PatchBot build with the setting still on.</li>
+<li>Install TA-patchbot 2.0.15, upgrade this connector to 1.1.0 and re-run the post-deploy script,
+   so the plan's Verify task carries apply change.</li>
+<li>Only then set <code>PATCHBOT_APPLY_ON_APPROVAL=false</code> and restart the box.</li>
+<li>Run test connectivity: it must end with "apply on approval off: an approved normal change
+   waits for apply change". (<code>GET /health</code> reports <code>apply_on_approval</code>; a box that does not report
+   it is older than the apply route.)</li>
+</ol>
 <h3 id="toolchain">Toolchain</h3>
 <p>A toolchain server passes when its verdict is <code>SAFE</code> or <code>COMPENSATED</code>. <code>COMPENSATED</code> means every
 scanner finding is on a tool a deny Control refuses for every role, such as PatchOps <code>run_command</code>
@@ -233,10 +276,11 @@ python3 -I -m unittest discover -s tools/tests -p &quot;test_*connector.py&quot;
 </code></pre>
 <p>The tests run the connector's real urllib transport against a fake PatchBot automation API on
 127.0.0.1. The fake checks both auth layers and answers every status the API documents (401, 403,
-404, 409, 503 and a redirect), for apply change too: 409 with the change's status when it is not
-approved, and <code>already_fixed</code> rows on a second run. The SOAR runtime is the offline <code>phantom</code> shim
-in <code>tools/tests/phantom_shim</code>. apply change is coded to the route's contract and has not run
-against a box yet.</p>
+404, 409, 422, 503 and a redirect), for apply change too: 409 with the change's status for each
+reason there is nothing to apply, <code>already_fixed</code> rows with a null <code>run_id</code> on a second run, and a
+steered call. The SOAR runtime is the offline <code>phantom</code> shim in <code>tools/tests/phantom_shim</code>. apply
+change follows the route as PatchBot built it (the fake answers with PatchBot's own texts), and it
+has not run against a box yet.</p>
 </main>
 </body>
 </html>

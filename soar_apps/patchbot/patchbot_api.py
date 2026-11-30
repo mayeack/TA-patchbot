@@ -146,7 +146,8 @@ class PatchBotClient(object):
 
     def apply_change(self, change_id, payload=None):
         """Patch under an approved change. Every body field is optional (investigation_id, finding_id,
-        requested_by, reason), so an empty JSON object is a full request. 409: the change is not approved."""
+        requested_by, reason), so an empty JSON object is a full request. 409: there is nothing to apply,
+        and the answer names the change's status."""
         return self.request('POST', '/changes/' + urllib.parse.quote(change_id, safe='') + '/apply',
                             dict(payload or {}))
 

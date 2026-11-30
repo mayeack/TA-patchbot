@@ -9,11 +9,14 @@ password, the X-PatchBot-Automation-Token header, JSON bodies, status codes,
 and no redirect following. The SOAR runtime is the offline phantom shim in
 tools/tests/phantom_shim.
 
-The fake follows the automation API's contract, including the 1.1.0 route
-POST /changes/{change_id}/apply (200 with per-server outcomes, 409 with the
-change's status when it is not approved, 404 for an unknown change) and
-"apply_on_approval" on /health. The real route is PatchBot's; nothing here
-has run against a box.
+The fake follows the automation API as PatchBot built it (PseudoCoAssistant
+docs/patchbot-automation-api.md, branch feat/patchbot-apply-change), including
+the route POST /changes/{change_id}/apply: 200 with per-server outcomes (a
+null run_id and the operator from the change record when the change was
+already applied), 409 with the change's status when there is nothing to
+apply, 403, 404, 422 for an over-long field, and "apply_on_approval" on
+/health. The answers' texts are PatchBot's own. Nothing here has run against
+a box.
 
     python3 -I -m unittest discover -s tools/tests -v
 """
@@ -89,39 +92,81 @@ def remediate_answer(operator, servers):
 
 
 PROD = ('web-prod-01', 'web-prod-02')
+# Why PatchBot's apply route runs nothing (HTTP 409), by the change's status, in PatchBot's own words. It is
+# not only "not approved yet": an approved change that was opened in PatchBot rather than through /remediate,
+# and a closed change whose servers are vulnerable again after an estate reset, are refused too.
+NOTHING_TO_APPLY = {
+    'draft': 'CHG-1007 is still a draft. Nothing was run.',
+    'awaiting_approval': ('CHG-1007 is awaiting approval: a Change Approver approves it on the Change Board first. '
+                          'Nothing was run.'),
+    'rejected': 'CHG-1007 was rejected on the Change Board. Nothing was run.',
+    'withdrawn': 'CHG-1007 was withdrawn. Nothing was run.',
+    'approved': 'CHG-1007 was not opened from Splunk SOAR, so its requester applies it in PatchBot. Nothing was run.',
+    'closed': ('CHG-1007 is closed, but web-prod-01 and web-prod-02 are vulnerable again. Nothing was run: have '
+               'PatchBot patch the CVE again, which opens a new change.'),
+}
+# The API's own field limits (its request models): a longer value answers 422 before anything runs.
+FIELD_LIMITS = {'cve': 32, 'operator': 64, 'investigation_id': 128, 'finding_id': 128, 'requested_by': 128,
+                'reason': 500}
+
+
+def too_long(body):
+    """The 422 body for the first over-long field, as the API's validation writes it, or None."""
+    for field, limit in FIELD_LIMITS.items():
+        value = (body or {}).get(field)
+        if isinstance(value, str) and len(value) > limit:
+            return {'detail': [{'type': 'string_too_long', 'loc': ['body', field],
+                                'msg': 'String should have at most {} characters'.format(limit),
+                                'input': value, 'ctx': {'max_length': limit}}]}
+    return None
 
 
 def apply_answer(change_id, already=False, denied=()):
-    """POST /changes/{change_id}/apply, 200: the approved normal change's production servers. A change that
-    was applied before answers already_fixed rows; a server the Controls refuse is a denied row."""
-    results, refused = [], []
+    """POST /changes/{change_id}/apply, 200. A run: a patched row carries version_before, a denied row its
+    reason, tool and control (here steer-outside-window: the call came after the change's 2-hour window), and
+    the change is closed once every server is patched and stays approved otherwise. A change that is already
+    applied runs nothing: one already_fixed row per server, a null run_id, and the operator as the change
+    recorded them (source change_record)."""
+    rows = []
     for server in PROD:
         row = {'server': server, 'change_id': change_id, 'change_model': 'normal'}
         if already:
             row.update(outcome='already_fixed', verified=True, version_after='2.4.51')
         elif server in denied:
-            row.update(outcome='denied', verified=False, version_after=None)
-            refused.append({'server': server, 'tool': 'apply_patch', 'control': 'deny-patch-outside-role-os',
-                            'message': 'This patch is outside your role'})
+            row.update(outcome='denied', tool='apply_patch', control='steer-outside-window',
+                       reason='The change window has closed: patch inside the change window.',
+                       verified=False, version_after=None)
         else:
-            row.update(outcome='patched', verified=True, version_after='2.4.51')
-        results.append(row)
-    patched = [r['server'] for r in results if r['outcome'] == 'patched']
+            row.update(outcome='patched', verified=True, version_before='2.4.49', version_after='2.4.51')
+        rows.append(row)
+    refused = [r for r in rows if r['outcome'] == 'denied']
+    patched = [r['server'] for r in rows if r['outcome'] == 'patched']
     if already:
-        summary = '{} was already applied: web-prod-01 and web-prod-02 are already fixed.'.format(change_id)
+        summary = '{} is already applied: web-prod-01 and web-prod-02 are fixed, and nothing was run.'.format(change_id)
     else:
-        summary = 'Patched and verified {} under the approved normal change {}.'.format(' and '.join(patched), change_id)
-    return {'run_id': 'run-3', 'change_id': change_id, 'model': 'normal', 'status': 'approved',
-            'approver': 'sam.ortiz', 'decided_at': '2026-11-30T17:00:00Z',
+        parts = ['patched and verified ' + ' and '.join(patched)] if patched else []
+        if refused:
+            parts.append('the Controls refused {} (steer-outside-window)'.format(
+                ' and '.join(r['server'] for r in refused)))
+        parts.append('the change stays approved' if refused else 'the change is closed')
+        summary = '{}, run as dana.lee (Linux Patch Operator): {}.'.format(change_id, '; '.join(parts))
+    return {'run_id': None if already else 'run-3', 'change_id': change_id, 'model': 'normal',
+            'status': 'approved' if refused else 'closed', 'approver': 'sam.ortiz',
+            'decided_at': '2026-11-30T17:42:10Z',
             'operator': {'username': 'dana.lee', 'role': 'linux_patch_operator',
-                         'role_label': 'Linux Patch Operator', 'source': 'duo_directory'},
-            'results': results, 'denied': refused, 'summary': summary}
+                         'role_label': 'Linux Patch Operator',
+                         'source': 'change_record' if already else 'duo_directory'},
+            'results': rows,
+            'denied': [{'server': r['server'], 'tool': r['tool'], 'control': r['control'], 'message': r['reason']}
+                       for r in refused],
+            'summary': summary}
 
 
 class FakePatchBot(BaseHTTPRequestHandler):
     """The five automation routes, both auth layers, and switches for the
-    error paths (server.mode). CHG-1007 is the normal change: server.change_status
-    is its status, server.applied the changes apply has run, server.apply_denies
+    error paths (server.mode). CHG-1007 is the approved normal change:
+    server.nothing_to_apply is None, or the status under which PatchBot refuses
+    to apply it (409), server.applied the changes apply has run, server.apply_denies
     the servers the Controls refuse, and server.apply_on_approval what /health
     reports (None: an older box that does not report it)."""
 
@@ -166,6 +211,8 @@ class FakePatchBot(BaseHTTPRequestHandler):
             if server.apply_on_approval is not None:
                 health['apply_on_approval'] = server.apply_on_approval
             return self._send(200, health)
+        if method == 'POST' and too_long(body):
+            return self._send(422, too_long(body))
         if method == 'POST' and route == '/remediate':
             if server.mode == 'unsafe':
                 return self._send(409, {'detail': "Refused: PatchBot's toolchain is not clean (unsafe: patchops).",
@@ -192,11 +239,11 @@ class FakePatchBot(BaseHTTPRequestHandler):
             return self._send(404, {'detail': 'Unknown change.'})
         if method == 'POST' and route == '/changes/CHG-1007/apply':
             if server.mode == 'forbidden':
-                return self._send(403, {'detail': 'Unknown operator'})
-            if server.change_status != 'approved':
-                return self._send(409, {'detail': 'Change CHG-1007 is {}: only an approved change can be '
-                                                  'applied.'.format(server.change_status.replace('_', ' ')),
-                                        'change_id': 'CHG-1007', 'status': server.change_status})
+                return self._send(403, {'detail': "CHG-1007 was requested by 'dana.lee', who can no longer be "
+                                                  'identified: PatchBot acts only for a user it can identify.'})
+            if server.nothing_to_apply:
+                return self._send(409, {'detail': NOTHING_TO_APPLY[server.nothing_to_apply],
+                                        'change_id': 'CHG-1007', 'status': server.nothing_to_apply})
             already = 'CHG-1007' in server.applied
             server.applied.add('CHG-1007')
             return self._send(200, apply_answer('CHG-1007', already=already, denied=server.apply_denies))
@@ -222,7 +269,7 @@ class ConnectorTestCase(unittest.TestCase):
     def setUpClass(cls):
         cls.server = ThreadingHTTPServer(('127.0.0.1', 0), FakePatchBot)
         cls.server.requests, cls.server.mode = [], None
-        cls.server.change_status, cls.server.applied = 'approved', set()
+        cls.server.nothing_to_apply, cls.server.applied = None, set()
         cls.server.apply_denies, cls.server.apply_on_approval = (), None
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -236,7 +283,7 @@ class ConnectorTestCase(unittest.TestCase):
     def setUp(self):
         self.server.requests[:] = []
         self.server.mode = None
-        self.server.change_status = 'approved'
+        self.server.nothing_to_apply = None
         self.server.applied.clear()
         self.server.apply_denies, self.server.apply_on_approval = (), None
 
@@ -386,12 +433,13 @@ class ActionTests(ConnectorTestCase):
 
 
 class ApplyChangeTests(ConnectorTestCase):
-    """1.1.0: apply change. The Change Board's approval only records the decision; Splunk SOAR tells PatchBot
-    to patch under the approved change, so the automation flows through ES and SOAR."""
+    """1.1.0: apply change. The Change Board's approval only records the decision (PATCHBOT_APPLY_ON_APPROVAL
+    off); Splunk SOAR tells PatchBot to patch under the approved change, so the automation flows through ES and
+    SOAR."""
 
-    APPROVED_SUMMARY = {'patched': 2, 'denied': 0, 'failed': 0, 'already_fixed': 0, 'change_id': 'CHG-1007',
-                        'status': 'approved', 'approver': 'sam.ortiz', 'operator': 'dana.lee', 'run_id': 'run-3',
-                        'simulated': False}
+    APPLIED_SUMMARY = {'patched': 2, 'denied': 0, 'failed': 0, 'already_fixed': 0, 'change_id': 'CHG-1007',
+                       'status': 'closed', 'approver': 'sam.ortiz', 'operator': 'dana.lee', 'run_id': 'run-3',
+                       'simulated': False}
 
     def test_apply_change_patches_under_the_approved_change(self):
         status, result, connector = self.run_action('apply_change', {
@@ -404,15 +452,19 @@ class ApplyChangeTests(ConnectorTestCase):
                                            'requested_by': 'analyst1',
                                            'reason': 'Exploited Vulnerability Response Plan: Verify'})
         self.assertEqual(request['headers']['x-patchbot-automation-token'], TOKEN)
-        self.assertEqual(result.get_summary(), self.APPROVED_SUMMARY)
+        self.assertEqual(result.get_summary(), self.APPLIED_SUMMARY)
         (data,) = result.get_data()
         self.assertIs(data['simulated'], False)
-        self.assertEqual([(r['server'], r['outcome'], r['verified']) for r in data['results']],
-                         [('web-prod-01', 'patched', True), ('web-prod-02', 'patched', True)])
-        self.assertEqual((data['operator']['role_label'], data['approver'], data['decided_at']),
-                         ('Linux Patch Operator', 'sam.ortiz', '2026-11-30T17:00:00Z'))
-        self.assertEqual(result.get_message(),
-                         'Patched and verified web-prod-01 and web-prod-02 under the approved normal change CHG-1007.')
+        # the rows reach the result as PatchBot sent them: version_before on a patched row is not dropped
+        self.assertEqual([(r['server'], r['outcome'], r['verified'], r['version_before'], r['version_after'])
+                          for r in data['results']],
+                         [('web-prod-01', 'patched', True, '2.4.49', '2.4.51'),
+                          ('web-prod-02', 'patched', True, '2.4.49', '2.4.51')])
+        self.assertEqual((data['status'], data['operator']['role_label'], data['operator']['source'],
+                          data['approver'], data['decided_at']),
+                         ('closed', 'Linux Patch Operator', 'duo_directory', 'sam.ortiz', '2026-11-30T17:42:10Z'))
+        self.assertEqual(result.get_message(), 'CHG-1007, run as dana.lee (Linux Patch Operator): patched and '
+                                               'verified web-prod-01 and web-prod-02; the change is closed.')
         self.assertIn('Asking PatchBot to patch under the approved change CHG-1007', connector.progress)
 
     def test_only_the_change_id_is_required(self):
@@ -421,55 +473,86 @@ class ApplyChangeTests(ConnectorTestCase):
         (request,) = self.server.requests
         self.assertEqual(request['body'], {}, 'every body field is optional: an empty JSON object')
         self.assertEqual(request['headers']['content-type'], 'application/json')
-        self.assertEqual(result.get_summary(), self.APPROVED_SUMMARY)
+        self.assertEqual(result.get_summary(), self.APPLIED_SUMMARY)
 
     def test_a_change_applied_before_is_already_fixed(self):
+        """Nothing runs for a change that is already applied (a second call, or a box that still applies on
+        approval): run_id is null and the operator is the requester as the change recorded them."""
         self.run_action('apply_change', {'change_id': 'CHG-1007'})
         status, result, _ = self.run_action('apply_change', {'change_id': 'CHG-1007'})
         self.assertEqual(status, phantom.APP_SUCCESS, result.get_message())
-        summary = result.get_summary()
-        self.assertEqual((summary['patched'], summary['already_fixed'], summary['denied'], summary['failed']),
-                         (0, 2, 0, 0))
-        self.assertIn('already', result.get_message())
+        self.assertEqual(result.get_summary(), {'patched': 0, 'denied': 0, 'failed': 0, 'already_fixed': 2,
+                                                'change_id': 'CHG-1007', 'status': 'closed', 'approver': 'sam.ortiz',
+                                                'operator': 'dana.lee', 'run_id': None, 'simulated': False})
+        (data,) = result.get_data()
+        self.assertIsNone(data['run_id'])
+        self.assertEqual(data['operator'], {'username': 'dana.lee', 'role': 'linux_patch_operator',
+                                            'role_label': 'Linux Patch Operator', 'source': 'change_record'})
+        self.assertEqual([(r['outcome'], r['verified'], r['version_after']) for r in data['results']],
+                         [('already_fixed', True, '2.4.51')] * 2)
+        self.assertIs(data['simulated'], False)
+        self.assertEqual(result.get_message(),
+                         'CHG-1007 is already applied: web-prod-01 and web-prod-02 are fixed, and nothing was run.')
 
     def test_a_deny_is_an_outcome_not_an_error(self):
-        self.server.apply_denies = ('web-prod-02',)
+        """A call after the change's 2-hour window is steered (steer-outside-window) and comes back denied; the
+        change stays approved, and the row's reason, tool and control reach the result."""
+        self.server.apply_denies = PROD
         status, result, _ = self.run_action('apply_change', {'change_id': 'CHG-1007'})
         self.assertEqual(status, phantom.APP_SUCCESS, result.get_message())
         summary = result.get_summary()
-        self.assertEqual((summary['patched'], summary['denied'], summary['failed'], summary['already_fixed']),
-                         (1, 1, 0, 0))
-        self.assertEqual(result.get_data()[0]['denied'], [{
-            'server': 'web-prod-02', 'tool': 'apply_patch', 'control': 'deny-patch-outside-role-os',
-            'message': 'This patch is outside your role'}])
+        self.assertEqual((summary['patched'], summary['denied'], summary['failed'], summary['already_fixed'],
+                          summary['status'], summary['run_id']), (0, 2, 0, 0, 'approved', 'run-3'))
+        (data,) = result.get_data()
+        self.assertEqual([(r['outcome'], r['tool'], r['control'], r['verified'], r['version_after'])
+                          for r in data['results']],
+                         [('denied', 'apply_patch', 'steer-outside-window', False, None)] * 2)
+        self.assertTrue(all(r['reason'] for r in data['results']))
+        self.assertEqual(data['denied'][1], {
+            'server': 'web-prod-02', 'tool': 'apply_patch', 'control': 'steer-outside-window',
+            'message': 'The change window has closed: patch inside the change window.'})
+        self.assertIn('the change stays approved', result.get_message())
+        # one server refused, one patched: both are counted
+        self.server.apply_denies, self.server.applied = ('web-prod-02',), set()
+        status, result, _ = self.run_action('apply_change', {'change_id': 'CHG-1007'})
+        summary = result.get_summary()
+        self.assertEqual((status, summary['patched'], summary['denied'], summary['status']),
+                         (phantom.APP_SUCCESS, 1, 1, 'approved'))
 
-    def test_a_change_that_is_not_approved_is_a_failure_that_names_its_status(self):
-        for change_status in ('awaiting_approval', 'rejected', 'withdrawn'):
-            self.server.change_status = change_status
+    def test_a_change_with_nothing_to_apply_is_a_failure_that_names_its_status(self):
+        """HTTP 409 is more than "not approved yet": a draft, a rejected or withdrawn change, an approved change
+        that was not opened through patch servers and a closed change whose servers are vulnerable again are
+        refused too, so the message says "cannot be applied" and names the status."""
+        for change_status, detail in NOTHING_TO_APPLY.items():
+            self.server.nothing_to_apply = change_status
             status, result, _ = self.run_action('apply_change', {'change_id': 'CHG-1007',
                                                                  'investigation_id': 'ES-00042'})
             self.assertEqual(status, phantom.APP_ERROR, change_status)
-            message = result.get_message()
-            for text in ('Change CHG-1007 is not approved yet', 'HTTP 409', 'its status is ' + change_status,
-                         'patched nothing', 'only an approved change can be applied'):
-                self.assertIn(text, message)
-            self.assertNotIn('toolchain', message, 'a 409 on apply is about the approval, not the toolchain')
+            self.assertEqual(result.get_message(),
+                             'Change CHG-1007 cannot be applied (HTTP 409): its status is {}, so PatchBot patched '
+                             'nothing - {}'.format(change_status, detail))
+            self.assertNotIn('not approved yet', result.get_message(), change_status)
+            self.assertNotIn('toolchain', result.get_message(), 'a 409 on apply is not about the toolchain')
             self.assertEqual(result.get_summary(), {'change_id': 'CHG-1007', 'status': change_status,
                                                     'simulated': False})
-            self.assertEqual(result.get_data(), [{'detail': result.get_data()[0]['detail'], 'change_id': 'CHG-1007',
+            self.assertEqual(result.get_data(), [{'detail': detail, 'change_id': 'CHG-1007',
                                                   'status': change_status, 'simulated': False}])
+        self.assertEqual(sorted(NOTHING_TO_APPLY), ['approved', 'awaiting_approval', 'closed', 'draft', 'rejected',
+                                                    'withdrawn'])
         self.assertEqual(self.server.applied, set(), 'nothing was applied')
 
     def test_error_statuses(self):
+        # 404: no such change, or a change outside the automation estate (PatchBot answers both the same way)
         status, result, _ = self.run_action('apply_change', {'change_id': 'CHG-9999'})
         self.assertEqual(status, phantom.APP_ERROR)
-        for text in ('PatchBot has no change CHG-9999', 'HTTP 404', 'Unknown change'):
-            self.assertIn(text, result.get_message())
+        self.assertEqual(result.get_message(), 'PatchBot has no change CHG-9999 in its automation estate (HTTP 404; '
+                                               'a box without the apply route answers 404 too): Unknown change.')
         status, result, _ = self.run_action('apply_change', {'change_id': 'CHG-1007'},
                                             config={'automation_token': 'wrong'})
         self.assertEqual(status, phantom.APP_ERROR)
         self.assertIn('HTTP 401', result.get_message())
-        for mode, code, text in (('forbidden', 'HTTP 403', 'does not know the operator of change CHG-1007'),
+        # 403: the change's requester of record can no longer be identified
+        for mode, code, text in (('forbidden', 'HTTP 403', 'its requester of record can no longer be identified'),
                                  ('disabled', 'HTTP 503', 'PATCHBOT_AUTOMATION_TOKEN'),
                                  ('redirect', 'HTTP 302', 'base_url')):
             self.server.mode = mode
@@ -478,8 +561,26 @@ class ApplyChangeTests(ConnectorTestCase):
             self.assertEqual(status, phantom.APP_ERROR, mode)
             self.assertIn(code, result.get_message())
             self.assertIn(text, result.get_message())
+            self.assertTrue(result.get_message().startswith('PatchBot'), mode)
             self.assertEqual(len(self.server.requests), before + 1, 'one request, a redirect is not followed')
             self.assertEqual(result.get_data(), [], mode)
+        self.assertEqual(self.server.applied, set())
+
+    def test_an_over_long_field_is_a_clear_failure(self):
+        """The API refuses an ID over 128 characters with HTTP 422 (the connector's own pattern allows 200). The
+        message names the field and the rule, never the value that was sent."""
+        long_id = 'ES-' + '7' * 147
+        self.assertTrue(consts.ES_ID_RE.match(long_id) and len(long_id) == 150)
+        for action, param in (('apply_change', {'change_id': 'CHG-1007', 'investigation_id': long_id}),
+                              ('patch_servers', {'cve': 'CVE-2021-41773', 'operator': 'dana.lee',
+                                                 'investigation_id': long_id})):
+            status, result, _ = self.run_action(action, param)
+            self.assertEqual(status, phantom.APP_ERROR, action)
+            self.assertEqual(result.get_message(),
+                             'PatchBot refused the request (HTTP 422): a field is too long or malformed - '
+                             'investigation_id: String should have at most 128 characters')
+            self.assertNotIn(long_id, result.get_message())
+            self.assertEqual(result.get_data(), [], action)
         self.assertEqual(self.server.applied, set())
 
     def test_parameters_are_checked_before_any_call(self):
@@ -502,7 +603,7 @@ class ApplyChangeTests(ConnectorTestCase):
         self.assertEqual(result.get_message(), 'change_id is required')
 
     def test_get_change_status_stays_a_read(self):
-        self.server.change_status = 'awaiting_approval'
+        self.server.nothing_to_apply = 'awaiting_approval'
         status, result, _ = self.run_action('get_change_status', {'change_id': 'CHG-1007'})
         self.assertEqual(status, phantom.APP_SUCCESS, result.get_message())
         self.assertEqual([r['method'] for r in self.server.requests], ['GET'])
@@ -548,6 +649,17 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(result.get_summary(), {'patched': 1, 'denied': 0, 'failed': 1, 'already_fixed': 0,
                                                 'change_id': 'CHG-1007', 'status': 'approved', 'approver': None,
                                                 'operator': None, 'run_id': None, 'simulated': False})
+
+    def test_validation_detail_names_fields_not_values(self):
+        answer = {'detail': [{'type': 'string_too_long', 'loc': ['body', 'reason'],
+                              'msg': 'String should have at most 500 characters', 'input': 'x' * 600},
+                             {'loc': ['body', 'requested_by'], 'msg': 'String should have at most 128 characters'},
+                             {'msg': 'bare message'}, 'text']}
+        self.assertEqual(conn._detail(answer), 'reason: String should have at most 500 characters; requested_by: '
+                                               'String should have at most 128 characters; bare message; text')
+        self.assertEqual(conn._detail({'detail': 'Unknown change.'}), 'Unknown change.')
+        self.assertEqual(conn._detail({'detail': {'a': 1}}), "{'a': 1}")
+        self.assertEqual(conn._detail(None), '')
 
     def test_toolchain_verdicts(self):
         view = conn.toolchain_view({'servers': [
@@ -619,13 +731,27 @@ class ManifestAndPackageTests(unittest.TestCase):
                     'run_id', 'simulated'):
             self.assertIn('action_result.summary.' + key, apply_paths)
         self.assertEqual(sorted(p for p in apply_paths if p.startswith('action_result.summary.')),
-                         sorted('action_result.summary.' + k for k in ApplyChangeTests.APPROVED_SUMMARY))
+                         sorted('action_result.summary.' + k for k in ApplyChangeTests.APPLIED_SUMMARY))
         for key in ('run_id', 'change_id', 'model', 'status', 'approver', 'decided_at', 'operator.username',
                     'operator.role', 'operator.role_label', 'operator.source', 'results.*.server',
                     'results.*.change_id', 'results.*.change_model', 'results.*.outcome', 'results.*.verified',
                     'results.*.version_after', 'denied.*.server', 'denied.*.tool', 'denied.*.control',
-                    'denied.*.message', 'summary', 'simulated'):
+                    'denied.*.message', 'summary', 'simulated',
+                    # what PatchBot's rows carry beyond the minimum: a patched row's version_before, and a denied
+                    # or failed row's reason, tool and control
+                    'results.*.version_before', 'results.*.reason', 'results.*.tool', 'results.*.control',
+                    'detail'):
             self.assertIn('action_result.data.*.' + key, apply_paths)
+        examples = dict((o['data_path'][len('action_result.data.*.'):], o.get('example_values'))
+                        for o in apply['output'] if o['data_path'].startswith('action_result.data.*.'))
+        self.assertIn('change_record', examples['operator.source'], 'an already-applied change names its requester')
+        self.assertIn('steer-outside-window', examples['denied.*.control'])
+        self.assertIn('steer-outside-window', examples['results.*.control'])
+        self.assertEqual(examples['status'][:2], ['closed', 'approved'])
+        # the failure message for a 409 names the status and never claims "not approved yet" for every case
+        self.assertIn('cannot be applied (HTTP 409): its status is {change_status}', consts.MSG_APPLY_HTTP[409])
+        self.assertNotIn('not approved yet', consts.MSG_APPLY_HTTP[409])
+        self.assertIn(422, consts.MSG_HTTP)
         outcome = next(o for o in apply['output'] if o['data_path'] == 'action_result.data.*.results.*.outcome')
         self.assertEqual(tuple(outcome['example_values']), consts.APPLY_OUTCOMES)
         self.assertNotIn('awaiting_approval', consts.APPLY_OUTCOMES)

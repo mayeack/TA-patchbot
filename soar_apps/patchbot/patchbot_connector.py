@@ -20,15 +20,17 @@ Actions (PatchBot automation API, patchbot_api.py):
   test connectivity   GET  /health
   patch servers       POST /remediate
   get change status   GET  /changes/{change_id}          (a read, always)
-  apply change        POST /changes/{change_id}/apply    (409: not approved)
+  apply change        POST /changes/{change_id}/apply    (409: nothing to apply)
   scan toolchain      POST /toolchain/scan
 
 NOT a simulator: patch servers changes the box's synthetic estate and its
 Change Board, apply change patches the estate's production servers, and
 results carry "simulated": false. A deny is an outcome, not an error -
-PatchBot answers 200 and the summary counts it. A change that is not approved
-is a failure: apply change answers HTTP 409 with the change's status and
-patches nothing. Guard rails, all checked before any HTTP call:
+PatchBot answers 200 and the summary counts it. A change with nothing to apply
+is a failure: apply change answers HTTP 409 with the change's status (awaiting
+approval, rejected, withdrawn, a draft, not opened through patch servers, or
+closed with a server that is vulnerable again) and patches nothing. Guard
+rails, all checked before any HTTP call:
   - every ID-like parameter (cve, operator, servers, investigation_id,
     finding_id, requested_by, change_id) must match a strict pattern, and one
     that still holds "$" (or %24, Mission Control's URL-encoded form) is an
@@ -92,7 +94,18 @@ def _detail(data):
     if not isinstance(data, dict):
         return ''
     value = data.get('detail') or data.get('message') or data.get('error') or ''
-    if isinstance(value, (dict, list)):
+    if isinstance(value, list):
+        # A validation answer (HTTP 422) lists one entry per refused field: name the field and the rule,
+        # never the value that was sent.
+        parts = []
+        for item in value:
+            if isinstance(item, dict) and item.get('msg'):
+                where = '.'.join(str(p) for p in (item.get('loc') or []) if p not in ('body', 'query', 'path'))
+                parts.append('{}: {}'.format(where, item['msg']) if where else str(item['msg']))
+            else:
+                parts.append(str(item))
+        value = '; '.join(parts)
+    elif isinstance(value, dict):
         value = str(value)
     return ' '.join(str(value).split())[:300]
 
@@ -344,11 +357,13 @@ class PatchbotConnector(BaseConnector):
             open=tally['open']))
 
     def _handle_apply_change(self, param):
-        """Patch under an approved normal change. The Change Board's approval only records the decision;
-        this run is what patches, each call judged by the Agent Observability Controls, and the answer
-        names the operator PatchBot acted for. Not approved (awaiting approval, rejected, withdrawn) is
-        HTTP 409 and an action failure that names the status; a change applied before answers 200 with
-        already_fixed rows."""
+        """Patch under an approved normal change. The Change Board's approval only records the decision
+        (PATCHBOT_APPLY_ON_APPROVAL off); this run is what patches, as the change's requester of record
+        (the operator who opened it through patch servers), each call judged by the Agent Observability
+        Controls. A call outside the change's 2-hour window comes back denied (steer-outside-window) and
+        the change stays approved. HTTP 409 is an action failure that names the change's status: there
+        is nothing to apply (see MSG_APPLY_HTTP). A change applied before answers 200 with already_fixed
+        rows, a null run_id and the operator as the change recorded them (source change_record)."""
         action_result = self.add_action_result(ActionResult(dict(param)))
         if not self._ready(action_result):
             return action_result.get_status()

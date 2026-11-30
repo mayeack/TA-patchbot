@@ -11,7 +11,7 @@
     "main_module": "patchbot_connector.py",
     "license": "Copyright (c) 2026 Splunk Inc. Licensed under the Apache License 2.0.",
     "app_version": "1.1.0",
-    "utctime_updated": "2026-11-30T17:45:00.000000Z",
+    "utctime_updated": "2026-11-30T18:15:00.000000Z",
     "python_version": "3.9, 3.13",
     "min_phantom_version": "6.3.0",
     "fips_compliant": false,
@@ -708,8 +708,8 @@
         {
             "action": "apply change",
             "identifier": "apply_change",
-            "description": "Patch the production servers under an approved normal change: Splunk SOAR tells PatchBot to apply it, and the Agent Observability Controls judge each call. A change that is not approved yet fails and names its status (HTTP 409)",
-            "verbose": "The Change Board's approval only records the decision; this action is what patches the production servers. Run get change status first to read the approval. The result names the operator PatchBot acted for, and the summary counts patched, denied, failed and already fixed servers. A deny by the Agent Observability Controls is an outcome, not an error. A change that was already applied answers already_fixed for every server.",
+            "description": "Patch the production servers under an approved normal change: Splunk SOAR tells PatchBot to apply it, and the Agent Observability Controls judge each call. A change that cannot be applied, such as one that is not approved yet, fails and names its status (HTTP 409)",
+            "verbose": "The Change Board's approval only records the decision; this action is what patches the production servers. Run get change status first to read the approval. PatchBot acts for the operator who opened the change through patch servers, and the result names them. The summary counts patched, denied, failed and already fixed servers; the change's status is closed once every server is patched and stays approved when a call was denied or failed. A deny by the Agent Observability Controls is an outcome, not an error: for example steer-outside-window, when the action runs after the change's 2-hour window has closed. A change that was already applied answers already_fixed for every server, with no run_id and the operator as the change recorded them (source change_record). HTTP 409 means there is nothing to apply: the change is awaiting approval, rejected, withdrawn or a draft, was not opened through patch servers, or is closed with a server that is vulnerable again (run patch servers again).",
             "type": "correct",
             "read_only": false,
             "parameters": {
@@ -779,10 +779,12 @@
                     "column_name": "Status",
                     "column_order": 2,
                     "example_values": [
+                        "closed",
                         "approved",
                         "awaiting_approval",
                         "rejected",
-                        "withdrawn"
+                        "withdrawn",
+                        "draft"
                     ]
                 },
                 {
@@ -833,7 +835,8 @@
                     "data_type": "string",
                     "example_values": [
                         "duo_directory",
-                        "role_map"
+                        "role_map",
+                        "change_record"
                     ]
                 },
                 {
@@ -876,6 +879,26 @@
                     "data_type": "string"
                 },
                 {
+                    "data_path": "action_result.data.*.results.*.version_before",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.reason",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.tool",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.control",
+                    "data_type": "string",
+                    "example_values": [
+                        "deny-patch-outside-role-os",
+                        "steer-outside-window"
+                    ]
+                },
+                {
                     "data_path": "action_result.data.*.denied.*.server",
                     "data_type": "string",
                     "contains": [
@@ -888,7 +911,11 @@
                 },
                 {
                     "data_path": "action_result.data.*.denied.*.control",
-                    "data_type": "string"
+                    "data_type": "string",
+                    "example_values": [
+                        "deny-patch-outside-role-os",
+                        "steer-outside-window"
+                    ]
                 },
                 {
                     "data_path": "action_result.data.*.denied.*.message",

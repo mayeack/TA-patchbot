@@ -109,12 +109,17 @@ search links the run to the ES investigation through them.</p>
 <p>From TA-patchbot 2.0.15 (PatchBot connector 1.1.0) the production patches of a normal change are a
 run started from Splunk SOAR too: <em>apply change</em>,
 <code>POST /api/patchbot/automation/changes/{change_id}/apply</code>, after the Change Board approval, which
-then only records the decision (the box runs with apply-on-approval off; <code>/health</code> reports
-<code>apply_on_approval</code>). The events are the same ones the approval's own run wrote, with the same
-fields, so nothing in this contract changes: the run carries the <code>investigation_id</code>,
-<code>es_finding_id</code> and <code>requested_by</code> the action passed. TA-patchbot reads <code>requested_via</code> nowhere
-(no search, detection or dashboard keys on it), so the value an apply change run carries is
-PatchBot's to choose.</p>
+then only records the decision (the box runs with <code>PATCHBOT_APPLY_ON_APPROVAL=false</code>; <code>/health</code>
+reports <code>apply_on_approval</code>). An approved change's patches write the same events whichever way
+they start, with the same fields, and the route adds no event type: <code>patch_installed</code>, the
+<code>apply_patch</code> and <code>verify_patch</code> tool calls, and <code>change_closed</code>. Only <code>requested_via</code> differs:
+<code>splunk_soar</code> on an apply change run, <code>change_board_approval</code> when the approval ran the patches.
+On an apply change run the patch and tool events carry the <code>investigation_id</code>, <code>es_finding_id</code>
+and <code>requested_by</code> the action passed, and for any it left out the ones the change kept from
+patch servers. A change event always carries the change's own <code>investigation_id</code>, and the
+change's requester in <code>requested_by</code>. A change that is already applied runs nothing and writes
+no event. TA-patchbot reads <code>requested_via</code> nowhere (no search, detection or dashboard keys on
+it).</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -137,7 +142,7 @@ PatchBot's to choose.</p>
 </tr>
 <tr>
 <td><code>requested_via</code></td>
-<td><code>splunk_soar</code> (the patch run) or <code>change_board_approval</code> (the approved change running itself)</td>
+<td><code>splunk_soar</code>: a run Splunk SOAR started, which is the patch run (<em>patch servers</em>) and, from 2.0.15, the apply run (<em>apply change</em>). <code>change_board_approval</code>: the approved change running itself, on a box that applies on approval (<code>PATCHBOT_APPLY_ON_APPROVAL=true</code>)</td>
 </tr>
 <tr>
 <td><code>operator</code>, <code>initiator</code>, <code>initiator_role</code></td>

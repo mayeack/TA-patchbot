@@ -32,19 +32,24 @@ search links the run to the ES investigation through them.
 From TA-patchbot 2.0.15 (PatchBot connector 1.1.0) the production patches of a normal change are a
 run started from Splunk SOAR too: *apply change*,
 `POST /api/patchbot/automation/changes/{change_id}/apply`, after the Change Board approval, which
-then only records the decision (the box runs with apply-on-approval off; `/health` reports
-`apply_on_approval`). The events are the same ones the approval's own run wrote, with the same
-fields, so nothing in this contract changes: the run carries the `investigation_id`,
-`es_finding_id` and `requested_by` the action passed. TA-patchbot reads `requested_via` nowhere
-(no search, detection or dashboard keys on it), so the value an apply change run carries is
-PatchBot's to choose.
+then only records the decision (the box runs with `PATCHBOT_APPLY_ON_APPROVAL=false`; `/health`
+reports `apply_on_approval`). An approved change's patches write the same events whichever way
+they start, with the same fields, and the route adds no event type: `patch_installed`, the
+`apply_patch` and `verify_patch` tool calls, and `change_closed`. Only `requested_via` differs:
+`splunk_soar` on an apply change run, `change_board_approval` when the approval ran the patches.
+On an apply change run the patch and tool events carry the `investigation_id`, `es_finding_id`
+and `requested_by` the action passed, and for any it left out the ones the change kept from
+patch servers. A change event always carries the change's own `investigation_id`, and the
+change's requester in `requested_by`. A change that is already applied runs nothing and writes
+no event. TA-patchbot reads `requested_via` nowhere (no search, detection or dashboard keys on
+it).
 
 | Field | Example |
 |---|---|
 | `investigation_id` | the ES investigation the SOAR action named (`ES-00042` or its GUID); empty when none |
 | `es_finding_id` | the ES finding the SOAR action named (`<uuid>@@notable@@<hash>`); empty when none |
 | `requested_by` | who approved the action in ES |
-| `requested_via` | `splunk_soar` (the patch run) or `change_board_approval` (the approved change running itself) |
+| `requested_via` | `splunk_soar`: a run Splunk SOAR started, which is the patch run (*patch servers*) and, from 2.0.15, the apply run (*apply change*). `change_board_approval`: the approved change running itself, on a box that applies on approval (`PATCHBOT_APPLY_ON_APPROVAL=true`) |
 | `operator`, `initiator`, `initiator_role` | the PatchBot user the run acts for, and the role PatchBot took from Duo |
 | `cve`, `change_id`, `change_model` | on tool, change and patch events: `change_model` is `standard` (pre-approved, template `SC-APACHE-SEC`) or `normal` (Change Board) |
 

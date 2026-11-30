@@ -177,9 +177,12 @@ the hands:
    with which Splunk SOAR has PatchBot patch the production servers under the
    approved change. The hand-off runs Change Board, Enterprise Security,
    PatchBot, never from the Change Board straight to PatchBot: the two will
-   likely be different applications. The box must run with apply-on-approval
-   off (its `/health` reports `apply_on_approval`, and the connector's test
-   connectivity says so).
+   likely be different applications. PatchBot acts for the operator who
+   opened the change, and a run later than the change's 2-hour window is
+   steered (`steer-outside-window`) and leaves the change approved. The box
+   must run with `PATCHBOT_APPLY_ON_APPROVAL=false`, set last, once the plan
+   carries apply change (the runbook has the order); its `/health` reports
+   `apply_on_approval`, and the connector's test connectivity says so.
 5. **PatchBot - ES - Resolve Verified Investigations** runs every minute. When
    every host with an open report for the estate and CVE (last 7 days) has a
    `verify_patch` call with `check_cve_gone = confident` newer than its last
@@ -383,10 +386,17 @@ applies an approved normal change (the rest).
   patch servers' (an unresolved ES token is refused before any call). The
   summary holds `patched`, `denied`, `failed`, `already_fixed`, `change_id`,
   `status`, `approver`, `operator`, `run_id` and `simulated` (false). A deny
-  is an outcome; a change that is not approved yet (HTTP 409) is an action
-  failure that names its status; a change applied before answers
-  `already_fixed`. get change status stays a read. Test connectivity names
-  the box's apply-on-approval setting when `/health` reports it.
+  is an outcome, for example `steer-outside-window` when the run comes after
+  the change's 2-hour window. A change that cannot be applied (HTTP 409) is an
+  action failure that names its status: "Change CHG-... cannot be applied
+  (HTTP 409): its status is ...". That is a change awaiting approval, rejected,
+  withdrawn or still a draft, an approved change that was not opened through
+  patch servers, or a closed change with a server that is vulnerable again. A
+  change applied before answers `already_fixed`, with no `run_id` and the
+  operator from the change record. An over-long field (HTTP 422) fails with
+  the field's name, for patch servers too. get change status stays a read.
+  Test connectivity names the box's apply-on-approval setting when `/health`
+  reports it.
 - CHANGED: the Exploited Vulnerability Response Plan's Verify task **Get the
   production change approved** carries two actions, get change status and then
   apply change, and its description is two short paragraphs: a Change
@@ -414,12 +424,18 @@ applies an approved normal change (the rest).
   says "pre-approved" or that the approval runs the patches. Its behaviour is
   unchanged.
 
-Needs the PatchBot build with the apply route, running with apply-on-approval
-off; with it on, the approval still patches and apply change finds every
-server already fixed. apply change is coded to the route's contract and
-tested against a stub; it has not run against a box or a stack yet. On a stack
-that already runs an earlier 2.0.x, see **Upgrading a stack to 2.0.15** in
-[tools/es-premier-runbook.md](tools/es-premier-runbook.md).
+Needs the PatchBot build with the apply route (PseudoCoAssistant
+`feat/patchbot-apply-change`). The box's `.env` setting
+`PATCHBOT_APPLY_ON_APPROVAL` defaults to `true`, the approval patching by
+itself, and apply change then finds every server already fixed. The labs set
+it to `false`, and only after the plan carries apply change: with it off and
+no apply change action in the plan, an approved normal change would never be
+applied. The order, and the steps for a stack that already runs an earlier
+2.0.x, are in **Apply-on-approval: turn it off last** and **Upgrading a stack
+to 2.0.15** in [tools/es-premier-runbook.md](tools/es-premier-runbook.md).
+apply change follows the route as PatchBot built it and is tested against a
+stub that answers with PatchBot's own texts; it has not run against a box or a
+stack yet.
 
 ### v2.0.14 (2026-11-30)
 

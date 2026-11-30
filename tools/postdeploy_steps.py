@@ -588,8 +588,9 @@ def step_soar_asset(soar, rep, app, base_url, access_key, automation_token, veri
 def step_soar_smoke(soar, rep, app, asset, label='4. SOAR smoke test'):
     """test connectivity on a scratch container: read-only, it proves the asset's
     URL and both credentials, and PatchBot's answer says whether the box applies a
-    normal change on approval (it must not: apply change does). Never runs patch
-    servers, apply change or block ip."""
+    normal change on approval (PATCHBOT_APPLY_ON_APPROVAL: on until the plan carries
+    apply change, off afterwards; tools/es-premier-runbook.md has the order). Never
+    runs patch servers, apply change or block ip."""
     if soar.dry_run:
         rep.ok(label, 'dry-run: would run test connectivity on a scratch container')
         return
