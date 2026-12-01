@@ -725,7 +725,7 @@ class ExploitAndResolveTests(unittest.TestCase):
                      'finding_id', 'requested_by', 'block the source address'):
             self.assertIn(name, steps)
         # 2.0.15: the approval only records the decision; get change status reads it and apply change patches.
-        verify = steps.split('\n4. Verify: ')[1].split('\n5. Close: ')[0]
+        verify = steps.split('\n4. Get the normal change approved: ')[1].split('\n5. Verify and close: ')[0]
         self.assertLess(verify.index('get change status'), verify.index('apply change'))
         self.assertIn('nobody approves their own request', verify)
         self.assertNotRegex(steps, r'(?i)pre-?approved|approval runs|on its own|production waits|\bperson\b')
@@ -825,11 +825,13 @@ class ExploitAndResolveTests(unittest.TestCase):
         other = read_json(PLAN)
         self.assertEqual([p['name'] for p in plan['phases']], ['Contain', 'Remediate', 'Verify', 'Close'])
         self.assertEqual([p['order'] for p in plan['phases']], [0, 1, 2, 3])
-        # Task names are what mc_shape's stable ids and preserve_live_actions match on: they do not change.
+        # Task names are what mc_shape's stable ids and preserve_live_actions match on: they change only on purpose.
+        # 2.0.16: the approval task is Remediate's third, "Get the normal change approved"; Verify keeps one task.
         self.assertEqual([[t['name'] for t in p['tasks']] for p in plan['phases']], [
             ['Confirm the exploitation and its scope', 'Block the source address'],
-            ['Patch every affected server through PatchBot', 'Review denied and refused calls'],
-            ['Get the production change approved', 'Confirm every server has a verified fix'],
+            ['Patch every affected server through PatchBot', 'Review denied and refused calls',
+             'Get the normal change approved'],
+            ['Confirm every server has a verified fix'],
             ['Confirm the automatic resolution', 'Record the time to remediate']])
         self.assertEqual(plan['origin'], {'id': 'TA-patchbot', 'name': 'TA-patchbot', 'version': 1})
         self.assertNotEqual(plan['template_id'], other['template_id'])
@@ -841,7 +843,7 @@ class ExploitAndResolveTests(unittest.TestCase):
             offered[(app_name, key)] = dict((a['action'], a) for a in manifest['actions'])
         bindings = {}
         for phase in plan['phases']:
-            self.assertTrue(2 <= len(phase['tasks']) <= 3, phase['name'])
+            self.assertTrue(1 <= len(phase['tasks']) <= 3, phase['name'])
             self.assertEqual([t['order'] for t in phase['tasks']], list(range(len(phase['tasks']))))
             for task in phase['tasks']:
                 self.assertLessEqual(len(task['name']), 250)
@@ -859,14 +861,14 @@ class ExploitAndResolveTests(unittest.TestCase):
                     for params in b['parameters']:
                         self.assertFalse(set(params) - set(app_actions[b['action']]['parameters']), b['action'])
                     bindings.setdefault((phase['name'], task['name']), []).append((b['app_name'], b['action']))
-        # 2.0.15: Verify carries two actions, in the order the task runs them. get change status reads the
+        # 2.0.15: the approval task carries two actions, in the order the task runs them. get change status reads the
         # approval (it stays a read); apply change has PatchBot patch under the approved change.
         self.assertEqual(bindings, {
             ('Contain', 'Block the source address'): [('Perimeter Firewall', 'block ip')],
             ('Remediate', 'Patch every affected server through PatchBot'): [('PatchBot', 'patch servers')],
-            ('Verify', 'Get the production change approved'): [('PatchBot', 'get change status'),
+            ('Remediate', 'Get the normal change approved'): [('PatchBot', 'get change status'),
                                                                ('PatchBot', 'apply change')]})
-        verify = plan['phases'][2]['tasks'][0]
+        verify = plan['phases'][1]['tasks'][2]
         self.assertEqual(verify['description'],
                          "A Change Approver approves the normal change for the production servers on PatchBot's "
                          'Change Board. Nobody approves their own request.\n\n'
@@ -878,7 +880,7 @@ class ExploitAndResolveTests(unittest.TestCase):
         apply = verify['suggestions']['soar_binding'][1]
         self.assertEqual((apply['name'], apply['type'], apply['parameters']),
                          ('Apply change (PatchBot)', 'correct',
-                          [{'reason': 'Exploited Vulnerability Response Plan: Verify'}]))
+                          [{'reason': 'Exploited Vulnerability Response Plan: Remediate'}]))
         # 2.0.15: the Review task is two short paragraphs, and no plan text names the Cisco MCP Scanner, the
         # toolchain refusal (HTTP 409) or scan toolchain: the workshop archived the lab that showed them.
         review = plan['phases'][1]['tasks'][1]

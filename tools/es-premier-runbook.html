@@ -256,8 +256,8 @@ right: the setting goes off last (<strong>Apply-on-approval: turn it off last</s
    Configure &gt; Findings and investigations &gt; Investigation types &gt; New, name
    <code>exploited_vulnerability</code>, assign <strong>Exploited Vulnerability Response Plan</strong>. In the plan,
    add Perimeter Firewall's block ip to the Contain task <strong>Block the source address</strong>, and the
-   PatchBot actions to the Remediate task (patch servers) and the Verify task (get change
-   status, then apply change).</li>
+   PatchBot actions to the Remediate tasks <strong>Patch every affected server through PatchBot</strong> (patch
+   servers) and <strong>Get the normal change approved</strong> (get change status, then apply change).</li>
 <li><strong>Searches</strong>: ES &gt; Content management &gt; enable <strong>PatchBot - Active Exploitation of Known
    Vulnerability - Rule</strong>. Settings &gt; Searches, reports, and alerts (app TA-patchbot) &gt; enable
    <strong>PatchBot - ES - Resolve Verified Investigations</strong>.</li>
@@ -291,7 +291,7 @@ normal change would never be applied:</p>
    <code>.env</code>, or keep <code>true</code>).</li>
 <li>Install TA-patchbot 2.0.15, upgrade the PatchBot connector to 1.1.0 and run the post-deploy
    script (R1 on a new stack, <strong>Upgrading a stack to 2.0.15</strong> on an existing one), so the plan's
-   Verify task carries <strong>apply change</strong> and the connector has it on "Ask for approval". Check the
+   approval task carries <strong>apply change</strong> and the connector has it on "Ask for approval". Check the
    report: "bound 4 task action(s)" and no "no SOAR action id".</li>
 <li>Only then set <code>PATCHBOT_APPLY_ON_APPROVAL=false</code> in the box's <code>.env</code> and restart the box.</li>
 <li>Finish with test connectivity on the <code>patchbot</code> asset (SOAR &gt; Assets &gt; patchbot &gt; Test
@@ -390,7 +390,7 @@ standalone finding by its finding ID, and whether ES 8.8 lists the SOAR actions 
 <li>The order in <strong>Apply-on-approval: turn it off last</strong>, and test connectivity reading "apply on
   approval off" after the restart.</li>
 <li>R5 steps 5 and 6 as written above: the Security Assistant preparing <strong>apply change</strong>, and the
-  Verify task showing both actions under Respond on ES 8.8.</li>
+  approval task showing both actions under Respond on ES 8.8.</li>
 <li>The PatchBot connector upgrade from 1.0.1 to 1.1.0 on SOAR: whether SOAR keeps the app id and the
   existing app_action ids. Until that is seen, read the ids again after the upgrade and re-run
   steps 5 and 8 (below).</li>
@@ -416,14 +416,14 @@ idempotent, so re-running one that has nothing to change is safe.</p>
 <li><strong>Plan, step 5.</strong> Re-run <code>python3 tools/postdeploy.py --stack ... --es-only</code>, with a SOAR
    credential or with <code>--soar-action-ids "block ip=&lt;id&gt;,patch servers=&lt;id&gt;,get change
    status=&lt;id&gt;,apply change=&lt;id&gt;"</code> read after step 3. It rewrites the plan: the Review task's two
-   paragraphs, the Verify task's new description and its two actions. The report must not say
+   paragraphs, the approval task's new description and its two actions. The report must not say
    "no SOAR action id" or "action not offered by the PatchBot app" (the second means SOAR still
    runs the connector 1.0.1).</li>
 <li><strong>Connectors, step 8</strong> (same run): PatchBot shows "Ask for approval" on five actions, apply
    change among them. Steps 6, 7 and the investigation type are already in place and are left as
    they are.</li>
 <li><strong>Verify, step 9</strong> (same run). "bound 4 task action(s)" in step 5 and <code>5 of 5 action(s) on
-   "Ask for approval"</code> in step 9 mean the Verify task carries apply change and the agent may
+   "Ask for approval"</code> in step 9 mean the approval task carries apply change and the agent may
    propose it.</li>
 <li><strong>Box: only now turn the setting off.</strong> Set <code>PATCHBOT_APPLY_ON_APPROVAL=false</code> in the box's
    <code>.env</code> and restart the box. Not earlier: with it off and no apply change action in the plan,

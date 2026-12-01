@@ -70,7 +70,7 @@ SOAR_APP_TGZ = os.path.join(REPO, 'soar_apps', 'patchbot.tgz')
 SOAR_APP_NAME = 'PatchBot'
 SOAR_ASSET_NAME = 'patchbot'
 # Every action of the PatchBot connector (1.1.0 adds apply change): step 8 puts each on "Ask for approval", and
-# the plan binds patch servers (Remediate), then get change status and apply change (Verify).
+# the plan binds patch servers, then get change status and apply change (all Remediate since 2.0.16).
 SOAR_ACTIONS = ('test connectivity', 'patch servers', 'get change status', 'apply change', 'scan toolchain')
 FIREWALL_APP_SRC = os.path.join(REPO, 'soar_apps', 'perimeter_firewall')
 FIREWALL_APP_TGZ = os.path.join(REPO, 'soar_apps', 'perimeter_firewall.tgz')

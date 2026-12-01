@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 2.0.15  
+Version: 2.0.16  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -172,8 +172,9 @@ the hands:
    (web-dev-01, web-stg-01), the servers still waiting, and the changes with
    their change model. Its status does not change.
 4. A Change Approver approves the normal change on the Change Board. The
-   approval only records the decision (2.0.15). The plan's Verify task then
-   runs **get change status**, which reads the approval, and **apply change**,
+   approval only records the decision (2.0.15). The plan's approval task,
+   **Get the normal change approved** (the last Remediate task since 2.0.16),
+   then runs **get change status**, which reads the approval, and **apply change**,
    with which Splunk SOAR has PatchBot patch the production servers under the
    approved change. The hand-off runs Change Board, Enterprise Security,
    PatchBot, never from the Change Board straight to PatchBot: the two will
@@ -198,7 +199,7 @@ the hands:
 |---|---|
 | Detection, resolve search | `default/savedsearches.conf` |
 | `\| patchbotresolve` | `bin/patchbotresolve.py`, `bin/patchbot_es.py`, `lib/splunklib` (SDK 2.1.1) |
-| Exploited Vulnerability Response Plan (Contain bound to block ip, Remediate to patch servers, Verify to get change status and then apply change) | `default/data/response_plans/patchbot_exploited_vulnerability.json` |
+| Exploited Vulnerability Response Plan (Contain bound to block ip; Remediate to patch servers and, in its approval task, get change status and then apply change; Verify and Close carry searches) | `default/data/response_plans/patchbot_exploited_vulnerability.json` |
 | PatchBot SOAR connector | `soar_apps/patchbot/` ([soar_apps/README.md](soar_apps/README.md)) |
 | Perimeter Firewall SOAR connector (the Contain task's block ip) | `soar_apps/perimeter_firewall/` ([soar_apps/README.md](soar_apps/README.md)) |
 | Stack setup | `tools/postdeploy.py`, [tools/es-premier-runbook.md](tools/es-premier-runbook.md) |
@@ -299,7 +300,7 @@ python3 -I -m unittest discover -s tools/tests     # conf, SPL, dashboard, resol
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-<version>.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.15.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.16.tgz --included-tags cloud
 ```
 
 `tools/`, its tests and `soar_apps/` are never in the TA package. The
@@ -318,6 +319,29 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 (`mc_incident_types`) by hand if needed.
 
 ## Changelog
+
+### v2.0.16 (2026-11-30)
+
+- CHANGED: the Exploited Vulnerability Response Plan's approval task is now
+  **Get the normal change approved** (was "Get the production change
+  approved") and the third task of Remediate (was the first of Verify).
+  Approving and applying the normal change is part of remediating; Verify
+  keeps one task, **Confirm every server has a verified fix**. The task keeps
+  its description and its two actions, get change status and then apply
+  change; apply change's reason reads "Exploited Vulnerability Response Plan:
+  Remediate". Phases: Contain 2 tasks, Remediate 3, Verify 1, Close 2.
+- CHANGED: the plan's description names the approval and apply change inside
+  Remediate, and the Close task "Record the time to remediate" says "a normal
+  change that waited long on the Change Board".
+- CHANGED: the exploitation rule's next steps follow the plan: step 4 is
+  "Get the normal change approved" (was "Verify") and step 5 "Verify and
+  close" (was "Close").
+- UPGRADE: install the TA, then re-run `python3 tools/postdeploy.py --stack
+  ... --es-only` (with a SOAR credential or `--soar-action-ids`) so the plan
+  in `mc_response_templates` takes the new layout; "bound 4 task action(s)"
+  as before. The renamed task gets new stable ids. Investigations that
+  already exist keep the plan they were opened with; new ones get the new
+  layout.
 
 ### v2.0.15 (2026-11-30)
 
