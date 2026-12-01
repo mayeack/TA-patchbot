@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 2.0.16  
+Version: 2.0.17  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -30,12 +30,12 @@ knowledge, Enterprise Security content and dashboards:
 | `\| patchbotresolve`: resolves the ES investigation once PatchBot has verified every fix (ES public API) | `bin/`, `lib/splunklib`, `default/commands.conf` |
 | PatchBot Vulnerability Remediation Plan (NIST SP 800-40 Rev. 4 phases) and the Exploited Vulnerability Response Plan (Contain, Remediate, Verify, Close) | `default/data/response_plans/` |
 | Home plus five Dashboard Studio dashboards, and the MCP Toolchain view that is in no menu | `default/data/ui/views/` |
-| PatchBot SOAR connector (patch servers, get change status, apply change, scan toolchain). Installs on SOAR; **not in the TA package** | `soar_apps/patchbot/`, `soar_apps/patchbot.tgz` |
+| PatchBot SOAR connector 1.1.1 (patch servers, get change status, apply change, scan toolchain) and Perimeter Firewall SOAR connector 1.0.1 (block ip, unblock ip). Install on SOAR; **not in the TA package** | `soar_apps/`, `soar_apps/patchbot.tgz`, `soar_apps/perimeter_firewall.tgz` |
 | Post-deploy script and runbook for an ES Premier Splunk Cloud stack. Dev-only, **not in the TA package** | `tools/postdeploy.py`, `tools/es-premier-runbook.md` |
 
 The field contract both sides follow is [docs/data-contract.md](docs/data-contract.md):
 index `patchbot`, source `pseudoco-assistant:patchbot`, sourcetypes
-`pseudoco:patchbot:{vuln,finding,change,patch,tool,session,estate,mcp_scan,web}`, flat JSON,
+`pseudoco:patchbot:{vuln,finding,change,patch,tool,session,estate,mcp_scan,web,firewall}` (ten), flat JSON,
 arrays arriving as `x{}` and normalized to `x`. PatchBot never writes to
 `gen_ai_log`, so it never changes the AI Governance (TA-gen_ai_cim) counts.
 
@@ -61,8 +61,8 @@ Splunk Cloud Platform (private app; ACS vets the package with AppInspect
 first and asks for your splunk.com credentials):
 
 ```bash
-bash package.sh                       # writes ../TA-patchbot-1.1.0.tgz
-acs apps install private --acs-legal-ack=Y --app-package ../TA-patchbot-1.1.0.tgz
+bash package.sh                       # writes ../TA-patchbot-2.0.17.tgz
+acs apps install private --acs-legal-ack=Y --app-package ../TA-patchbot-2.0.17.tgz
 ```
 
 ### 2. Create the index and a HEC token
@@ -121,17 +121,21 @@ Every search in the app (rules, plan, dashboards) reads through that macro.
 
 | Search | Fires | Finding | Risk |
 |---|---|---|---|
-| PatchBot - Vulnerability Remediation Required - Rule | A critical or high CVE open on an estate (latest scanner report per host, last 24 hours) | One per estate owner and CVE, severity from PatchBot's BOD 26-04 rating, suppressed 24 hours | 60 on each open host |
+| PatchBot - Vulnerability Remediation Required - Rule | A critical or high CVE open on an estate (latest scanner report per host, last 24 hours, closed by a newer confident verify_patch or patch_installed) | One per estate owner and CVE, severity from PatchBot's BOD 26-04 rating, suppressed 24 hours | 60 on each open host |
 | PatchBot - Restricted Tool Attempt - Rule | A denied `run_command` / `stop_service` or a `deny-restricted-tools` match | One per initiator per burst (newest deny under 5 minutes old, suppressed 10 minutes) | 80 on the initiator |
 | PatchBot - Production Patch Without Approval - Rule | An `apply_patch` denied by `deny-prod-without-approved-change` | None (risk only) | 20 on the initiator, once per denied call |
 | PatchBot - Unsafe MCP Server Connected - Rule (ships disabled since 2.0.15) | PatchBot connected the third-party vendor MCP server without a clean Cisco MCP Scanner verdict on its current catalogue (`mcp_server_connected`, `forced = true`) | One per initiator per burst (newest under 5 minutes old, suppressed 10 minutes) | 50 on the initiator |
-| PatchBot - Active Exploitation of Known Vulnerability - Rule (2.0) | Path-traversal requests for CVE-2021-41773 answered 200 in the last 15 minutes on a host whose latest PatchBot scanner report still shows the CVE open (same estate) | "Active exploitation of CVE-2021-41773 on &lt;dest&gt;", one per estate, host and source per burst (newest under 5 minutes old, suppressed 10 minutes), investigation type `exploited_vulnerability` | 80 on the host, 60 on the source address |
+| PatchBot - Active Exploitation of Known Vulnerability - Rule (2.0) | Path-traversal requests for CVE-2021-41773 answered 200 in the last 15 minutes on a host whose latest PatchBot scanner report still shows the CVE open (same estate) | "Active exploitation of CVE-2021-41773 on &lt;dest&gt;", one per estate, host and source per burst (a request in the 15-minute window, suppressed 15 minutes; 2.0.17), investigation type `exploited_vulnerability` | 80 on the host, 60 on the source address |
 
-**The first three rules ship enabled** (`disabled = 0`): the PatchBot workshop
-needs them live, so an attendee's session reaches an ES finding with no
-enablement step. They are read-only (their only adaptive responses are the ES
-notable and risk actions) and copy no tool arguments or other free text into
-a finding. Turn any of them off in `local/savedsearches.conf`.
+**Every search ships disabled since 2.0.17.** The first three rules shipped
+enabled from 1.0.0 to 2.0.16, for the 1.x PatchBot workshop. The Agentic Patch
+Ops labs do not use them, and on a fresh stack the first inventory raised three
+"Vulnerability remediation required" findings and 60 risk per host, enough with
+the exploitation risk to trip ES risk-threshold rules. An upgrade turns them
+off unless `local/savedsearches.conf` enables them; enable one in ES (Content
+management) to bring it back. They are read-only (their only adaptive responses
+are the ES notable and risk actions) and copy no tool arguments or other free
+text into a finding.
 
 **PatchBot - Unsafe MCP Server Connected - Rule ships disabled since 2.0.15.**
 It shipped enabled from 1.1.0 to 2.0.14, so an upgrade turns it off unless
@@ -158,7 +162,7 @@ the hands:
 2. The response plan's Contain task **Block the source address** runs the
    Perimeter Firewall SOAR connector's **block ip** on the finding's source:
    the perimeter drops that address's connections from then on
-   (`pseudoco:patchbot:firewall`). Then the AI SOC analyst and the Guided
+   (`pseudoco:patchbot:firewall`). Then the Agentic SOC and the Guided
    Response agent run the PatchBot SOAR connector's **patch servers**, naming
    the operator. The connector's
    actions are on "Ask for approval". PatchBot takes the operator's role from
@@ -186,8 +190,8 @@ the hands:
    `apply_on_approval`, and the connector's test connectivity says so.
 5. **PatchBot - ES - Resolve Verified Investigations** runs every minute. When
    every host with an open report for the estate and CVE (last 7 days) has a
-   `verify_patch` call with `check_cve_gone = confident` newer than its last
-   reopening, it runs
+   `verify_patch` call or, since 2.0.17, a `patch_installed` event with
+   `check_cve_gone = confident` newer than its last reopening, it runs
    `| patchbotresolve`, which sets the investigation to Resolved (disposition
    True Positive - Suspicious Activity) with `inherit_fields=true` so the
    findings follow, and adds the note "PatchBot: verified fix" naming the
@@ -204,17 +208,52 @@ the hands:
 | Perimeter Firewall SOAR connector (the Contain task's block ip) | `soar_apps/perimeter_firewall/` ([soar_apps/README.md](soar_apps/README.md)) |
 | Stack setup | `tools/postdeploy.py`, [tools/es-premier-runbook.md](tools/es-premier-runbook.md) |
 
-`| patchbotresolve` is idempotent and never overrides an analyst. It leaves
-an investigation that is already in an end status alone, adding PatchBot's
-note if a previous run missed it. It also leaves alone an investigation that
-carries PatchBot's note but is open again: an analyst reopened it. A row with
-some, not all, servers verified (`resolve_step = progress`) changes no status
-and adds the progress note once per set of verified servers; the progress
-note never counts as PatchBot's verified-fix note. It writes
-only the CVE, the estate, host names, change IDs and counts. It runs on the
-search's own session: the search is owned by `admin`, and the command is
-readable by `admin` and `sc_admin` only. Its result fields are
-`resolve_status`, `resolve_detail`, `resolve_target` and `resolve_http`.
+`| patchbotresolve` is idempotent and never overrides an analyst:
+
+- **Only PatchBot's investigations (2.0.17).** Before any write it reads the
+  record's investigation type (`investigation_type` or `incident_type`) and the
+  rules of its findings (`consolidated_findings.search_name`). Either one there
+  and naming something else (a type other than `exploited_vulnerability`, or no
+  finding from the exploitation rule) gives `not_ours` and nothing is written.
+  Neither there: the row goes ahead and `resolve_check` reads `type_unknown`,
+  with the record's field names (never their values) in `resolve_detail`. **The
+  field names are not verified on a live stack**: run the dry run below once
+  and read `resolve_check` and `resolve_detail`.
+- **"Done" is the Status field (2.0.17).** After the update it reads the record
+  again and writes the note only once the status reads an end status (the note
+  says so). An update ES accepted but whose status did not take is `failed`,
+  with no note, and the next run tries again.
+- An investigation already in an end status is left alone. If PatchBot's note
+  is missing it adds a neutral "PatchBot: verified fix" note without "Resolved
+  by" (2.0.17): an analyst may have closed it, as a false positive say.
+- An investigation that carries PatchBot's note but is open again was reopened
+  by an analyst and is left alone. A note from 2.0.16 or earlier is judged by
+  the record's status or update time against the note's time.
+- Notes that cannot be read stop the row (`failed`) unless it is already in an
+  end status, and notes are read page by page (2.0.17).
+- Only rows whose newest automation event is newer than the estate's latest
+  reset reach it (2.0.17), so a rehearsal's investigation left open is not
+  resolved by the next room's fixes.
+- A row with some, not all, servers verified (`resolve_step = progress`)
+  changes no status and adds the progress note once per set of verified
+  servers, 30 seconds after the newest verify (2.0.17); the progress note never
+  counts as PatchBot's verified-fix note.
+
+It writes only the CVE, the estate, host names, change IDs and counts. It runs
+on the search's own session: the search is owned by `admin`, and the command is
+readable by `admin` and `sc_admin` only and marked `is_risky` (2.0.17), so
+Splunk Web asks before a typed or linked search runs it. Each ES call times out
+after 30 seconds. Its result fields are `resolve_status`, `resolve_detail`,
+`resolve_target`, `resolve_http` and `resolve_check`. Every row is also logged
+to `patchbotresolve.log` (indexed into `_internal`), and the Change Chain's
+**Resolve status** table shows the rows that failed, found nothing, had no
+target or were not PatchBot's (admins only: it reads `_internal`).
+
+To check the live record before a workshop (writes nothing):
+
+```spl
+| makeresults | eval investigation_id="<ES-000nn>", cve="CVE-2021-41773", estate_owner="pseudoco", servers=split("web-dev-01,web-stg-01,web-prod-01,web-prod-02", ",") | patchbotresolve dry_run=true | table resolve_*
+```
 
 What the resolve search needs from PatchBot is in the data contract:
 automation events carry `investigation_id` and `es_finding_id`, and a
@@ -225,7 +264,9 @@ automation events carry `investigation_id` and `es_finding_id`, and a
 `default/data/response_plans/patchbot_vulnerability_remediation.json` is the
 **PatchBot Vulnerability Remediation Plan**: four phases on NIST SP 800-40
 Rev. 4 (Identify and prioritize, Plan and approve, Deploy, Verify), each task
-with suggested searches through the TA's macros.
+with suggested searches through the TA's macros. Since 2.0.17 every search runs
+as written: no placeholder to fill in, its own time range, and rows broken down
+by estate and CVE.
 
 The TA does **not** seed it in-product: no search or command writes plans.
 The 2.0 Exploited Vulnerability Response Plan is seeded by
@@ -280,11 +321,16 @@ All are Dashboard Studio, dark, absolute layout. The home opens on the
 scoreboard (five headline numbers, last 24 hours), then one card per
 dashboard. The five dashboards have a time range input (default last 24
 hours); the Change Chain also takes a finding ID, change ID or investigation
-ID, and with none typed it shows the latest remediation in the time range.
+ID (the inputs start empty), and with none typed it shows the latest
+remediation in the time range. Since 2.0.17 the chain is that one
+investigation: the events that carry it or its changes, and the estate's
+scanner and finding events from the reset before its first event, never
+another run's investigation or changes and never the MCP Scanner's events.
 
 **MCP Toolchain** holds the two Cisco MCP Scanner panels that were at the foot
 of Agent Tool Calls until 2.0.14: "MCP servers: latest Cisco MCP Scanner
-verdict" and "Vendor server connections". The workshop archived the
+verdict" and "Vendor server connections", and since 2.0.17 the "Cisco AI
+Defense verdicts" panel, which the guide never names. The workshop archived the
 poisoned-MCP-server lab, so the view is out of an attendee's sight: it is not
 in the menu, no home card links to it, and it is not exported to other apps
 (`metadata/default.meta`), so no Dashboards page outside this app lists it.
@@ -300,7 +346,7 @@ python3 -I -m unittest discover -s tools/tests     # conf, SPL, dashboard, resol
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-<version>.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.16.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.17.tgz --included-tags cloud
 ```
 
 `tools/`, its tests and `soar_apps/` are never in the TA package. The
@@ -313,12 +359,253 @@ automation API on 127.0.0.1, and the post-deploy tests drive
 Remove the app as usual. What `tools/postdeploy.py` created outside it stays:
 the `patchbot` index and HEC token, the Exploited Vulnerability Response Plan
 (KV `mc_response_templates`, `_key patchbot_exploited_vulnerability`), the
-AI SOC analyst opt-in and the connector policy (`es_ai_settings`), and the
-SOAR app and asset. Mission Control answers `DELETE` on an investigation type
+Agentic SOC opt-in and the connector policy (`es_ai_settings`), and the
+SOAR apps and assets. Mission Control answers `DELETE` on an investigation type
 with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 (`mc_incident_types`) by hand if needed.
 
 ## Changelog
+
+### v2.0.17 (2026-11-30)
+
+The decisions D-05 A, D-06 A (TA part) and S-02 A of the Agentic Patch Ops
+end-to-end review, and the contract of PseudoCo Assistant 4.27.0.
+
+The resolve step (`| patchbotresolve` and its search):
+
+- FIXED: the resolve step writes only to PatchBot's own investigations. Before
+  any write it reads the record's investigation type (`investigation_type` or
+  `incident_type`) and the rules of its findings
+  (`consolidated_findings.search_name`). A type other than
+  `exploited_vulnerability`, or findings none of which comes from the
+  exploitation rule, gives the new status `not_ours` and nothing is written:
+  a mistyped ES-00007 no longer resolves somebody else's investigation. With
+  neither field on the record the row goes ahead, and the new result field
+  `resolve_check` reads `type_unknown` with the record's field names. The field
+  names are not verified on a live stack: run the dry run in **Splunk-first
+  labs** once.
+- FIXED: "done" is the investigation's Status field, not PatchBot's note. After
+  the update the command reads the record again and writes the note only once
+  its status reads an end status, and the note says so. An update ES accepted
+  but whose status did not take is `failed` with no note, so the next run tries
+  again. A note from 2.0.16 or earlier on an open record is judged by the
+  record's status or update time: unchanged since the note, the status is sent
+  again (no second note); changed later, it is an analyst's reopen and left
+  alone.
+- FIXED: an investigation an analyst closed (a false positive, say) gets a
+  neutral "PatchBot: verified fix" note without "Resolved by" or a disposition,
+  instead of one saying PatchBot resolved it as a true positive.
+- FIXED: notes that cannot be read stop an open investigation's row (`failed`,
+  nothing written); before, the full resolve treated it as never touched and
+  could resolve a reopened investigation again. Notes are read page by page
+  (`limit` and `offset`, at most 20 pages).
+- FIXED: an investigation whose newest automation event is older than the
+  estate's latest reset is left out, so a rehearsal's investigation left open
+  is not resolved by the next room's fixes. `change_withdrawn` and
+  `change_expired` do not count as its activity.
+- FIXED: a `patch_installed` event with `check_cve_gone = confident` verifies
+  the host too, and so does a `verify_patch` whose decision is `error` (the
+  read ran, only the Controls check could not), so one lost or errored verify
+  no longer holds an investigation at "3 of 4" until a reset.
+- CHANGED: a progress row waits until its newest verify is 30 seconds old, so a
+  run that lands between two servers' verifications writes one note, not
+  "1 of 4" and then "2 of 4".
+- ADDED: the Change Chain's **Resolve status** table: the investigations the
+  resolve step failed on, found nothing for, had no target for or found not to
+  be PatchBot's, with the HTTP status and a one-line detail. It reads the
+  command's log in `_internal` through the new macro `patchbot_resolve_log`,
+  so only admins see rows. Every row is logged with its status, target, HTTP
+  status, check and detail.
+- CHANGED: each ES call of the command times out after 30 seconds, and
+  `commands.conf` marks the command `is_risky`, so Splunk Web asks before a
+  typed or linked search runs it. `python.required` is `3.9, 3.13` (was 3.13,
+  which a Splunk Enterprise 9.x with Python 3.9 only cannot satisfy).
+
+The Change Chain (decision D-06 A):
+
+- FIXED: the chain is one investigation. A typed or newest ID gives the events
+  that carry that investigation or its change IDs (a change ID pivots to the
+  investigation that carries it), and the estate's scanner and finding events
+  from the reset before the investigation's first event up to the next reset,
+  without another investigation's or change's events. Up to 2.0.16 every event
+  for the CVE on the estate joined in, so a rehearsal's investigation and
+  changes showed beside this run's (six changes and 119 events on the Lab 6.3
+  screen).
+- FIXED: the Cisco MCP Scanner's events (`pseudoco:patchbot:mcp_scan`) are left
+  out of the chain and out of the plan's Close search "PatchBot events that
+  carry this investigation".
+- FIXED: the three ID inputs start empty instead of the word `none`, which a
+  typed ID was appended to ("noneES-00002", an empty chain). Nothing typed (or
+  `*`) still shows the latest remediation. PseudoCo Assistant 4.27.0's
+  `change_expired`, `change_withdrawn` and the perimeter events read as hops.
+
+Detections, dashboards and the plans (S-02 A):
+
+- CHANGED: every rule ships disabled. The three 1.x rules (Vulnerability
+  Remediation Required, Restricted Tool Attempt, Production Patch Without
+  Approval) shipped enabled from 1.0.0 to 2.0.16; on a fresh stack the first
+  inventory raised three findings and 60 risk per host. An upgrade turns them
+  off unless `local/savedsearches.conf` enables them.
+- FIXED: the exploitation rule gates on the whole 15-minute window and is
+  suppressed for 15 minutes (was a 5-minute gate and 10 minutes), so a replay
+  made within 10 minutes of an earlier finding is raised once the suppression
+  ends, and one burst still raises one finding.
+- FIXED: a newer confident `verify_patch` or `patch_installed` closes a host in
+  the "open" searches: the Exposure and Patch Pipeline's hosts tile, the plan's
+  "Servers where the CVE is open" and the Vulnerability Remediation Required
+  rule. PatchBot sends no scanner report after an automation patch, so the four
+  web servers stayed open after Lab 6's resolve.
+- CHANGED: the home's scoreboard swaps the two tiles that repeated card
+  numbers ("Tool calls denied by policy", card 03; "PatchBot sessions", card 02)
+  for **Hosts with an open CVE** and **Changes awaiting approval**. The heading
+  says "Agent Observability Controls verdict" instead of "policy verdict", and
+  Studio's title bar is off, so the app's name shows once.
+- FIXED: Agent Tool Calls counts an error from the tool event's `status` and
+  `controls_error`, which PatchBot sends, instead of `error`, which it does not;
+  the table shows both. Its heading no longer says "on any MCP server".
+- MOVED: the "Cisco AI Defense verdicts" panel left Agent Tool Calls for the
+  MCP Toolchain view (in no menu), as 2.0.15 did for the MCP Scanner panels.
+  The guide never names Cisco AI Defense. Agent Tool Calls' Top tools table
+  takes the full width.
+- FIXED: Initiators and Roles no longer reads `session_ended` and
+  `session_revoked`, which PatchBot never sends. "Sessions revoked" (always 0)
+  is now **Sessions with a denied call**, and the Sessions table shows the last
+  activity instead of a state that always read "active".
+- CHANGED: the Exploited Vulnerability Response Plan. Its description says
+  "Agentic SOC". The task searches match the attack console's addresses,
+  `203.0.113.*` (was `.66` only; the retry `.99` and 4.27.0's `.140` were
+  missed). **Review denied and refused calls** uses the guide's words: "A deny
+  is the control working, not an error. Read which Control denied which call,
+  and for whom: a deny by deny-patch-outside-role-os means the human who
+  initiated the run asked for a change outside their role's authority." The
+  Remediate task asks for both change IDs, not PatchBot's run_id. The Verify
+  search counts a confident `patch_installed` as the resolve search does. Plan
+  text only: a stack takes it with `tools/postdeploy.py --reseed-plan`.
+- FIXED: the 1.x PatchBot Vulnerability Remediation Plan gets 2.0.12's
+  treatment: no `<estate_owner>`, `<cve>`, `<finding_id>` or `<change_id>`
+  placeholder (all 11 searches returned nothing as clicked), each search with
+  its own time range, rows by estate and CVE, and no "staging needs no change"
+  or "rescans after each patch".
+- CHANGED: no lab number in shipped text ("Lab 4 Demo Control" in the
+  Restricted Tool Attempt rule's next steps), and the next steps no longer say
+  PatchBot records a `session_revoked`.
+- CHANGED: `docs/data-contract.md`: the 4.27.0 events and fields (below), and
+  `finding_id` on perimeter firewall events is the ES finding ID.
+
+PseudoCo Assistant 4.27.0 (PseudoCoAssistant PR #138), in the data contract as
+"from PseudoCo Assistant 4.27.0":
+
+- `change_model` on every change event; new `change_expired` (status
+  `expired`) and `change_withdrawn` (status `withdrawn`, reason `estate_reset`
+  or `servers_fixed`); a normal change's window on `change_approved`;
+  `estate_reset` with `changes_withdrawn` and `blocks_removed`, followed by a
+  `block_rule_removed` per rule with `requested_via = estate_reset`;
+  `ai_defense_action = skipped` on workflow calls; a `verify_patch` for every
+  server, already-fixed ones included; invalid arguments as `decision = error`
+  with `controls_error`; a third attack address, `203.0.113.140`; at most 6
+  `session_started` per identity in 10 minutes. No TA search breaks on them.
+- The Controls sentinel probe (`apply_patch` on `sentinel-probe`) is an
+  evaluation request only and writes no PatchBot event, so no TA search needs
+  to exclude it.
+
+SOAR connectors: PatchBot 1.1.1, Perimeter Firewall 1.0.1 (`soar_apps/`):
+
+- CHANGED: each connector action has its own timeout, under the Cloudflare
+  tunnel's limit of about 100 seconds. PatchBot: test connectivity and get
+  change status 20 s; patch servers, apply change and scan toolchain 90 s (it
+  was 180 s for everything). Perimeter Firewall: test connectivity 20 s, block
+  ip and unblock ip 30 s.
+- FIXED: a request that went out with no answer (a read timeout, a dropped
+  connection, or HTTP 504/524 from the tunnel) no longer says "cannot reach". It
+  says the run may still be in progress and what to check first: get change
+  status (or the Change Board) before running patch servers or apply change
+  again; for block ip and unblock ip, that the rule may already have changed.
+  "cannot reach" is kept for a request that never left.
+- CHANGED: patch servers on an estate where the CVE is open on no server
+  succeeds with every count 0 and "Nothing to patch: the CVE is no longer open
+  on any server (CVE-...)", instead of failing with "Nothing to do (HTTP 404)".
+  PseudoCo Assistant 4.27.0's 200 for this case (already_fixed rows) works the
+  same. Other 404s still fail.
+- CHANGED: unblock ip of an address that is not blocked succeeds ("... was not
+  blocked at the perimeter: nothing to remove"), with a new summary field
+  `was_blocked`.
+- FIXED: `investigation_id`, `finding_id` and `requested_by` no longer fail an
+  action. Both connectors clean them and cut them to the box's 128 characters:
+  an ID keeps its first token, and `requested_by` keeps a display name such as
+  "Security Assistant". A value holding an unresolved ES token is left out and
+  the message says so. cve, operator, servers, change_id and ip stay strict.
+- FIXED: "automation is disabled on this box" appears only when the box's own
+  JSON says so. A 503 with `"retry": true` ("Duo is unavailable, retry") fails
+  as a retry. Any other 502/503/52x, or an answer that is not JSON, is named as
+  the tunnel or proxy (HTTP N) with the page's title or text and no HTML.
+- FIXED: the Perimeter Firewall connector's HTTP 422 names the field and the
+  rule, like PatchBot's, instead of the raw validation list; its ID limit is
+  the box's 128.
+- FIXED: test connectivity reads "Agent Observability Controls on, Duo on" from
+  the box's real types, instead of "Duo True".
+- CHANGED: PseudoCo Assistant 4.27.0's patch servers answer: the summary counts
+  `awaiting_apply` (a normal change approved and waiting for apply change) and
+  `expired_changes`; new output paths `changes.*.reused`, `window_start`,
+  `window_end`, `expired` and `results.*.change_status`. get change status names
+  the change window. The `toolchain` block is optional (4.27.0 drops it).
+  `template_title` and `template_criteria`, which PatchBot never sent, are gone.
+- FIXED: apply change on an expired change fails with "Change CHG-... cannot be
+  applied: the change's window has expired; run patch servers to open a fresh
+  change".
+- CHANGED: the Perimeter Firewall asset's `automation_token` is the box's
+  `PERIMETER_AUTOMATION_TOKEN` (4.27.0), or `PATCHBOT_AUTOMATION_TOKEN` on a box
+  without one. Installing either connector gives every SOAR action a new id:
+  run `--rebind` after it.
+
+Tooling (`tools/postdeploy.py`, the runbook):
+
+- CHANGED: step 5 never replaces a live response plan by accident. When the
+  stack has the plan, it saves the live record to
+  `plan-backup-patchbot_exploited_vulnerability-<UTC time>.json` (mode 0600, in
+  `--plan-backup-dir`, default the folder of `--out` or the current folder) and
+  writes nothing. `--reseed-plan` replaces it with the seed after the same
+  backup. A stack with no plan still gets one.
+- ADDED: `tools/postdeploy.py --rebind`. After a connector install it rewrites
+  only the plan actions' SOAR action ids to the ones SOAR has now, matched on
+  action name and app, lists each id it changes, writes nothing when all are
+  current, and then verifies.
+- CHANGED: verify (step 9) fails unless block ip, patch servers, get change
+  status and apply change are bound to the app and the action id SOAR has now,
+  and it checks both connectors (app, asset, "Ask for approval", the plan's
+  actions on for the agent). What it cannot read without a SOAR credential is
+  "not checked" and counted apart, never as a pass.
+- FIXED: step 5 treats only a 404 on the live plan as "no plan"; any other
+  answer (a Show stack's 502, say) fails the step and writes nothing. When
+  Mission Control's version cannot be read it keeps the live plan's format, and
+  with no live plan it fails instead of guessing.
+- FIXED: a reseed merges the plan's actions per action: a live binding the run
+  could not resolve (apply change missing from `--soar-action-ids`, say) and
+  actions an analyst attached in the ES UI are kept.
+- CHANGED: with a SOAR credential, the action ids SOAR returns win over
+  `--soar-action-ids`, and a flag value that differs fails its row.
+- CHANGED: step 8 turns on for the agent only the plan's four actions, and only
+  where the action has no value yet; an action switched off by hand stays off.
+  Every action still asks for approval.
+- FIXED: `tools/postdeploy.py` never follows a redirect, which would have resent
+  its Authorization or ph-auth-token header; a 3xx is "redirect refused".
+- CHANGED: the runbook has **Upgrading a stack to 2.0.17** (TA, connectors,
+  `--rebind`, verify, the resolve check) and records that a connector install
+  changes every SOAR action id. It drops the expired stack, the `/login/duo`
+  and passcode lines, and the "Not run live yet (2.0.15)" section.
+- CHANGED (capture tooling outside this repo): `stack_setup.py` prints its
+  target hosts first, needs `--yes` for every step but verify, has `--dry-run`,
+  `--reseed` and a `rebind` step, opens the SOAR tab only when a step needs it,
+  and no longer runs asset-shell in `all`.
+
+UPGRADE, in this order: install TA-patchbot 2.0.17; install both connectors
+(`soar_apps/patchbot.tgz` 1.1.1, `soar_apps/perimeter_firewall.tgz` 1.0.1),
+which gives every SOAR action a new id; run `tools/postdeploy.py ... --rebind`
+so the plan's actions point at the new ids; then verify. The plan text changes
+of this release reach a stack only with `--reseed-plan` (the live plan is
+backed up first). **Upgrading a stack to 2.0.17** in
+[tools/es-premier-runbook.md](tools/es-premier-runbook.md) has the commands.
+Before the first workshop on 2.0.17, run the resolve dry run above against the
+live investigation and read `resolve_check`.
 
 ### v2.0.16 (2026-11-30)
 
@@ -458,8 +745,7 @@ applied. The order, and the steps for a stack that already runs an earlier
 2.0.x, are in **Apply-on-approval: turn it off last** and **Upgrading a stack
 to 2.0.15** in [tools/es-premier-runbook.md](tools/es-premier-runbook.md).
 apply change follows the route as PatchBot built it and is tested against a
-stub that answers with PatchBot's own texts; it has not run against a box or a
-stack yet.
+stub that answers with PatchBot's own texts.
 
 ### v2.0.14 (2026-11-30)
 

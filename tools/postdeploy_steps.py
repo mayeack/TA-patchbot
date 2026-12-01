@@ -17,7 +17,18 @@ per step, each idempotent and each touching only TA-patchbot's own records:
   AI SOC analyst opt-in for the detection (es_ai_settings ai_triage_detections,
                                            merged, preferred plan set)
   both connectors on "Ask for approval"   (es_ai_settings ai_triage_connectors,
-                                           merged, keyed by the SOAR app id)
+                                           merged, keyed by the SOAR app id; only
+                                           the plan's actions on for the agent)
+  rebind                                  (2.0.17: only the plan actions' SOAR
+                                           action ids, after a connector install)
+  verify                                  (read-only; both connectors, and the
+                                           four plan actions bound to ids SOAR has
+                                           now; what it cannot read is "not checked")
+
+2.0.17 guards: a live plan is backed up and never replaced without reseed
+(postdeploy.py --reseed-plan); only a 404 means "no plan"; an unreadable Mission
+Control version keeps the live plan's format; SOAR's action ids win over
+--soar-action-ids; no request follows a redirect.
 
 Shapes verified against Mission Control 6.5.1 source (ES 8.5.1) and, for the
 two es_ai_settings stanzas, against the ES 8.8 stack prd-shw-0ac567cc25243a
@@ -91,6 +102,11 @@ FIREWALL_SPEC = {'key': 'perimeter_firewall', 'name': FIREWALL_APP_NAME, 'asset'
                            'the Contain task\'s block ip. NOT simulated: block ip changes the box\'s perimeter. '
                            'Created by tools/postdeploy.py.')}
 SOAR_APPS = (PATCHBOT_SPEC, FIREWALL_SPEC)
+# The four actions the plan binds, each with its app (2.0.17). Step 8 turns only these on for the agent, and
+# verify fails unless each is bound to an action id SOAR has now.
+PLAN_ACTIONS = (('block ip', FIREWALL_APP_NAME), ('patch servers', SOAR_APP_NAME),
+                ('get change status', SOAR_APP_NAME), ('apply change', SOAR_APP_NAME))
+NOT_CHECKED = 'not checked'
 TRIAGE_KEY = '{}+{}'.format(DETECTION, APP_NAME)
 URI_SAFE = "!~*'()"        # encodeURIComponent leaves these literal (Mission Control plan encoding)
 # The response plan's shape by Mission Control version (step 5 reports the one it wrote):
@@ -140,8 +156,16 @@ class Reporter(object):
     def fail(self, step, detail=''):
         self._add('FAIL', step, detail)
 
+    def unchecked(self, step, detail=''):
+        """A check that could not run (2.0.17: verify with no SOAR session). A SKIP whose detail starts with
+        NOT_CHECKED, counted apart so a summary never reads "0 failures" as "all checked"."""
+        self._add('SKIP', step, NOT_CHECKED + (': ' + detail if detail else ''))
+
     def failures(self):
         return sum(1 for status, _, _ in self.rows if status == 'FAIL')
+
+    def not_checked(self):
+        return sum(1 for status, _, detail in self.rows if status == 'SKIP' and str(detail).startswith(NOT_CHECKED))
 
 
 # ---------------------------------------------------------------------------
@@ -156,15 +180,31 @@ def ssl_context(verify):
     return context
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect (2.0.17). urllib's default handler would send the request again, with its
+    Authorization or ph-auth-token header, to whatever the Location names; the SOAR connectors refuse
+    redirects the same way. The 3xx then comes back as an HTTPError."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def http_request(context, url, method='GET', body=None, headers=None, timeout=120):
-    """(status, text); never raises. A network or TLS failure is status 0."""
+    """(status, text); never raises. A network or TLS failure is status 0. A redirect is never followed:
+    it comes back as its 3xx status with a "redirect refused" text."""
     request = urllib.request.Request(url, data=body, method=method)
     for key, value in (headers or {}).items():
         request.add_header(key, value)
+    opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=context))
     try:
-        with urllib.request.urlopen(request, context=context, timeout=timeout) as response:
+        with opener.open(request, timeout=timeout) as response:
             return response.getcode(), response.read().decode('utf-8', 'replace')
     except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            where = urllib.parse.urlsplit(str((exc.headers or {}).get('Location') or ''))
+            return exc.code, 'redirect refused (HTTP {}) to {}: credentials are never sent on to a redirect'.format(
+                exc.code, '{}://{}{}'.format(where.scheme, where.netloc, where.path) if where.netloc else
+                (where.path or 'an unnamed location'))
         return exc.code, exc.read().decode('utf-8', 'replace')
     except Exception as exc:  # noqa: BLE001
         return 0, '{}: {}'.format(type(exc).__name__, exc)
@@ -677,8 +717,8 @@ def mc_version(splunkd):
 
 def plan_format(version):
     """es88 (plain text, actions by SOAR id) from Mission Control 6.8; es86 (plain text, actions by name)
-    on 6.6 and 6.7; legacy (URL-encoded, actions by name) before 6.6 and when the version cannot be
-    read, which is what the TA wrote before ES 8.8."""
+    on 6.6 and 6.7; legacy (URL-encoded, actions by name) before 6.6. step_plan never calls it without a
+    version (2.0.17): an unknown version keeps the live plan's format (live_format) or fails."""
     mc = tuple(version[:2]) if version else None
     if mc and mc >= MC_ACTION_ID_FROM:
         return PLAN_ES88
@@ -692,6 +732,49 @@ def names_encoded(plan):
     URL-encoded. Names only: a plain plan's suggested searches may hold SPL like "%ab"."""
     return any(ESCAPE.search(str(phase.get('name') or '')) or ESCAPE.search(str(task.get('name') or ''))
                for phase, task in iter_tasks(plan))
+
+
+def by_id(action):
+    """True when a plan action is bound by its SOAR app_action id (the ES 8.8 shape)."""
+    return isinstance(action, dict) and str(action.get('action') or '').isdigit()
+
+
+def action_name(action):
+    """The SOAR action a plan action runs, whatever its format: ES 8.8 keeps the app_action id in `action`
+    and the name in `type`; earlier formats keep the name in `action`."""
+    return action.get('type') if by_id(action) else action.get('action')
+
+
+def action_app(action):
+    """The app name a plan action's display name carries ("patch servers - PatchBot" on ES 8.8,
+    "Patch servers (PatchBot)" before), or None."""
+    name = str((action or {}).get('name') or '')
+    for app_name in (SOAR_APP_NAME, FIREWALL_APP_NAME):
+        if name.endswith(' - ' + app_name) or name.endswith('(' + app_name + ')'):
+            return app_name
+    return None
+
+
+def plan_actions(plan):
+    """(phase, task, action) for every action a plan's tasks carry."""
+    for phase, task in iter_tasks(plan):
+        for action in (task.get('suggestions') or {}).get('actions') or []:
+            if isinstance(action, dict):
+                yield phase, task, action
+
+
+def live_format(live):
+    """The format a live plan was written in, for a run that cannot read Mission Control's version (2.0.17):
+    legacy when its names hold %XX escapes, es88 when an action is bound by a SOAR app_action id, es86 when
+    actions are bound by name; None when a plain-text plan binds no action, so its binding style is unknown."""
+    if not isinstance(live, dict):
+        return None
+    if names_encoded(live):
+        return PLAN_LEGACY
+    actions = [a for _, _, a in plan_actions(live)]
+    if any(by_id(a) for a in actions):
+        return PLAN_ES88
+    return PLAN_ES86 if actions else None
 
 
 def parse_action_ids(text):
@@ -772,7 +855,13 @@ def bind_actions(plan, app, asset, actions, rep, label, fmt=PLAN_LEGACY, action_
                 'parameters': list(binding.get('parameters') or [{}]),
             }
             if fmt == PLAN_ES88:
-                action_id = (action_ids or {}).get(binding['action']) or (b_actions.get(binding['action']) or {}).get('id')
+                # 2.0.17: the id SOAR returns wins over --soar-action-ids; a flag that disagrees fails the row.
+                soar_id = (b_actions.get(binding['action']) or {}).get('id')
+                flag_id = (action_ids or {}).get(binding['action'])
+                if soar_id not in (None, '') and flag_id not in (None, '') and str(soar_id) != str(flag_id):
+                    rep.fail(row, 'SOAR has action id {} for {}, --soar-action-ids says {}: bound to SOAR\'s id; '
+                                  'correct or drop the flag'.format(soar_id, binding['action'], flag_id))
+                action_id = soar_id if soar_id not in (None, '') else flag_id
                 if action_id in (None, ''):
                     rep.fail(row, 'no SOAR action id: ES 8.8 binds a plan action by its id. Give SOAR credentials '
                                   '(the id comes from SOAR\'s app_action records; the ES pairing proxy does not '
@@ -787,10 +876,13 @@ def bind_actions(plan, app, asset, actions, rep, label, fmt=PLAN_LEGACY, action_
 
 
 def preserve_live_actions(plan, live, fmt=PLAN_LEGACY):
-    """Keep actions/playbooks an analyst attached in the ES UI on any task the
-    seed leaves without them (matched on phase and task name). A live plan an
-    older TA wrote URL-encoded is decoded first, so its names match and the
-    actions it keeps are written in plain text."""
+    """Keep what the live plan carries and this run does not write, matched on phase and task name. Since
+    2.0.17 per action, not per task: a live action stays on its task unless this run bound the same action of
+    the same app there, so a binding this run could not resolve (apply change missing from --soar-action-ids,
+    say) keeps the live one, and actions an analyst attached in the ES UI stay too. On ES 8.8 a live action
+    bound by name is not kept (8.8 runs a plan action by its id). Playbooks are kept the same way, by playbook.
+    A live plan an older TA wrote URL-encoded is decoded first, so its names match and what it keeps is written
+    in plain text. Returns the number of tasks that kept something."""
     if not isinstance(live, dict):
         return 0
     readable = decode_plan(live) if fmt == PLAN_LEGACY or names_encoded(live) else live
@@ -800,10 +892,28 @@ def preserve_live_actions(plan, live, fmt=PLAN_LEGACY):
     for phase, task in iter_tasks(plan):
         old = existing.get((phase.get('name'), task.get('name'))) or {}
         suggestions = task.setdefault('suggestions', {'searches': [], 'actions': [], 'playbooks': []})
+        bound = [a for a in suggestions.get('actions') or [] if isinstance(a, dict)]
+        keys = set((str(a.get('app_id')), action_name(a)) for a in bound)
+        names = set((action_name(a), action_app(a)) for a in bound if action_app(a))
         took = False
-        for key in ('actions', 'playbooks'):
-            if not suggestions.get(key) and old.get(key):
-                suggestions[key] = old[key]
+        for action in old.get('actions') or []:
+            if not isinstance(action, dict):
+                continue
+            key = (str(action.get('app_id')), action_name(action))
+            # the same action of the same app: by app id, or by the app its name carries (an app reinstalled
+            # under a new id leaves no stale copy beside the new binding)
+            if key in keys or (action_app(action) and (action_name(action), action_app(action)) in names):
+                continue
+            if fmt == PLAN_ES88 and not by_id(action):
+                continue
+            suggestions.setdefault('actions', []).append(action)
+            keys.add(key)
+            took = True
+        playbooks = set(str(p.get('playbook') or p.get('name')) for p in suggestions.get('playbooks') or []
+                        if isinstance(p, dict))
+        for playbook in old.get('playbooks') or []:
+            if isinstance(playbook, dict) and str(playbook.get('playbook') or playbook.get('name')) not in playbooks:
+                suggestions.setdefault('playbooks', []).append(playbook)
                 took = True
         kept += 1 if took else 0
     return kept
@@ -814,16 +924,72 @@ def kv_path(collection, key=None):
     return base + '/' + urllib.parse.quote(key, safe='') if key else base
 
 
+def backup_live_plan(live, backup_dir, key):
+    """Write the live plan record to <backup_dir>/plan-backup-<key>-<UTC time>.json, mode 0600, never over an
+    existing file. Returns the path."""
+    stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
+    base = os.path.join(os.path.abspath(backup_dir or os.getcwd()), 'plan-backup-{}-{}'.format(key, stamp))
+    for n in range(100):
+        path = base + ('-{}'.format(n) if n else '') + '.json'
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            continue
+        with os.fdopen(fd, 'w') as handle:
+            json.dump(live, handle, indent=2, sort_keys=True)
+        os.chmod(path, 0o600)
+        return path
+    raise OSError('no free backup file name for ' + base)
+
+
 def step_plan(splunkd, rep, app=None, asset=None, actions=None, label='5. response plan', action_ids=None,
-              others=None):
-    """Upsert the Exploited Vulnerability Response Plan into
-    mc_response_templates, in the shape this stack's Mission Control reads
-    (plan_format). Returns its template_id."""
+              others=None, reseed=False, backup_dir=None, reseed_flag='--reseed-plan', rebind_hint='--rebind'):
+    """Seed the Exploited Vulnerability Response Plan into mc_response_templates, in the shape this stack's
+    Mission Control reads (plan_format). Returns its template_id, or None when nothing is in place.
+
+    2.0.17, a live plan is never replaced by accident (SO-01): when the stack already has one, it is saved to
+    a backup file (backup_live_plan) and the step stops without writing, unless reseed is set (postdeploy.py
+    --reseed-plan, stack_setup.py --reseed). A fresh stack, with no live plan, gets one as before. Only a 404
+    on the live read means "no plan"; any other answer fails the step without writing. When Mission
+    Control's version cannot be read, the live plan's own format is kept (live_format); with no live plan to
+    read it from, the step fails instead of guessing."""
     plan = load_plan()
-    version = mc_version(splunkd)
-    fmt = plan_format(version)
+    row = '{} "{}"'.format(label, plan['name'])
     code, live = splunkd.get_json(kv_path('mc_response_templates', plan['_key']))
-    live = live if code == 200 and isinstance(live, dict) else None
+    if code == 404:
+        live = None
+    elif code != 200 or not isinstance(live, dict):
+        rep.fail(row, 'could not read the live plan (HTTP {}): nothing written. Only a 404 means the stack has '
+                      'none; re-run when Mission Control answers'.format(code))
+        return None
+    if live is not None:
+        if splunkd.dry_run:
+            saved = 'dry-run: would back it up to {}'.format(os.path.abspath(backup_dir or os.getcwd()))
+        else:
+            try:
+                saved = 'backed up to {}'.format(backup_live_plan(live, backup_dir, plan['_key']))
+            except OSError as exc:
+                rep.fail(row, 'could not back up the live plan ({}): nothing written'.format(exc))
+                return None
+        if not reseed:
+            rep.skip(row, 'a live plan exists (template_id {}): not reseeded, nothing written; {}. Pass {} to '
+                          'replace it with the seed, or run {} to refresh only its SOAR action ids'.format(
+                              live.get('template_id') or plan['template_id'], saved, reseed_flag, rebind_hint))
+            return live.get('template_id') or plan['template_id']
+        rep.ok(row + ' backup', saved)
+    version = mc_version(splunkd)
+    if version:
+        fmt = plan_format(version)
+        source = 'Mission Control {}'.format('.'.join(str(n) for n in version))
+    else:
+        fmt = live_format(live)
+        if fmt is None:
+            rep.fail(label + ' format', 'Mission Control version unknown and {}: nothing written; re-run when '
+                     '/services/apps/local/missioncontrol answers'.format(
+                         'no live plan to take the format from' if live is None else
+                         'the live plan binds no action to tell the format by'))
+            return None
+        source = 'Mission Control version unknown: kept from the live plan'
     bound, dropped = bind_actions(plan, app, asset, actions or {}, rep, label, fmt, action_ids, others)
     kept = preserve_live_actions(plan, live, fmt)
     now = int(time.time())
@@ -833,17 +999,16 @@ def step_plan(splunkd, rep, app=None, asset=None, actions=None, label='5. respon
     mc_shape(plan, now)
     record = encode_plan(plan) if fmt == PLAN_LEGACY else json.loads(json.dumps(plan))
     record['_key'] = plan['_key']
-    rep.ok(label + ' format', '{} (Mission Control {})'.format(
-        PLAN_FORMATS[fmt], '.'.join(str(n) for n in version) if version else 'version unknown'))
+    rep.ok(label + ' format', '{} ({})'.format(PLAN_FORMATS[fmt], source))
     code, text = splunkd.call(kv_path('mc_response_templates', plan['_key']), 'POST', json_body=record)
-    how = 'updated'
+    how = 'reseeded' if live is not None else 'updated'
     if code not in (200, 201):
         code, text = splunkd.call(kv_path('mc_response_templates'), 'POST', json_body=record)
         how = 'created'
     if code not in (200, 201):
-        rep.fail('{} "{}"'.format(label, plan['name']), 'HTTP {} {}'.format(code, short(text)))
+        rep.fail(row, 'HTTP {} {}'.format(code, short(text)))
         return None
-    rep.ok('{} "{}"'.format(label, plan['name']), '{} (template_id {})'.format(how, plan['template_id']))
+    rep.ok(row, '{} (template_id {})'.format(how, plan['template_id']))
     if bound:
         rep.ok(label + ' SOAR actions', 'bound {} task action(s) to {} asset {}{}'.format(
             bound, SOAR_APP_NAME, (asset or {}).get('id'), ''.join(
@@ -854,11 +1019,107 @@ def step_plan(splunkd, rep, app=None, asset=None, actions=None, label='5. respon
                                                         'or see the rows above)'.format(dropped))
     elif dropped and not (app and asset):
         rep.skip(label + ' SOAR actions', '{} binding(s) not resolved (no PatchBot app/asset yet); {} task(s) '
-                                          'kept live actions; re-run after step 4'.format(dropped, kept))
+                                          'kept live actions; re-run with {} after step 4'.format(
+                                              dropped, kept, reseed_flag))
     elif dropped:
         rep.skip(label + ' SOAR actions', '{} binding(s) not resolved (see the rows above); {} task(s) '
                                           'kept live actions'.format(dropped, kept))
     return plan['template_id']
+
+
+def current_action_ids(apps, action_ids=None, rep=None, label='5. rebind'):
+    """{app id (str): (app name, {action name: id})}: the app_action ids SOAR has now, per app. SOAR's own id
+    wins over --soar-action-ids (action_ids); a flag that disagrees fails a row (SO-08). The flag fills in only
+    an id SOAR did not return (the ES pairing proxy returns names, never ids)."""
+    out = {}
+    for app_name, triple in (apps or {}).items():
+        app, _, actions = triple or (None, None, {})
+        if not (app and app.get('id') is not None):
+            continue
+        ids = {}
+        for name, item in (actions or {}).items():
+            soar_id, flag_id = (item or {}).get('id'), (action_ids or {}).get(name)
+            if soar_id not in (None, '') and flag_id not in (None, '') and str(soar_id) != str(flag_id) and rep:
+                rep.fail('{} {} ids'.format(label, name), 'SOAR has action id {}, --soar-action-ids says {}: SOAR\'s '
+                         'id is used; correct or drop the flag'.format(soar_id, flag_id))
+            chosen = soar_id if soar_id not in (None, '') else flag_id
+            if chosen not in (None, ''):
+                ids[name] = str(chosen)
+        out[str(app['id'])] = (app_name, ids)
+    return out
+
+
+def step_rebind(splunkd, rep, apps, label='5. rebind', action_ids=None, reseed_flag='--reseed-plan'):
+    """Rewrite only each plan action's SOAR app_action id (2.0.17, SO-03). Installing a connector, even the
+    same app again, gives every one of its actions a new id, and an ES 8.8 plan runs an action by that id, so
+    after a connector install the plan's actions point at ids SOAR no longer has. This step reads the live
+    plan and, for each action bound by id, looks up the id SOAR has now for the same action name (the plan
+    action's `type`) in the same app (its `app_id`), and writes that id. Nothing else in the record changes:
+    no text, search, task id, status or used flag, and no action is added or removed (a missing binding
+    needs the plan step with reseed). Writes nothing when every id is current.
+    apps: {app name: (app, asset, {action name: app_action record with its id})}.
+    Returns the number of ids rewritten, or None when the step could not run."""
+    row = label + ' plan action ids'
+    key = load_plan()['_key']
+    code, live = splunkd.get_json(kv_path('mc_response_templates', key))
+    if code == 404:
+        rep.fail(row, 'no live plan on this stack (HTTP 404): run the plan step first')
+        return None
+    if code != 200 or not isinstance(live, dict):
+        rep.fail(row, 'could not read the live plan (HTTP {}): nothing written'.format(code))
+        return None
+    current = current_action_ids(apps, action_ids, rep, label)
+    if not current:
+        rep.fail(row, 'SOAR\'s apps were not read, so there is nothing to rebind to: give SOAR credentials (or, '
+                      'through the ES pairing proxy, --soar-action-ids); nothing written')
+        return None
+    ours = set(name for name, _ in PLAN_ACTIONS)
+    changed, same, problems, seen = [], 0, 0, 0
+    for _, task, action in plan_actions(live):
+        if not by_id(action):
+            continue
+        seen += 1
+        name, app_id = action_name(action), str(action.get('app_id'))
+        where = '{} "{}" -> {}'.format(label, urllib.parse.unquote(str(task.get('name') or '?'))[:40], name)
+        if app_id not in current:
+            if action_app(action) or name in ours:
+                rep.fail(where, 'bound to app id {}, which is not the id of an app SOAR has now ({}): re-run the '
+                                'plan step with {}'.format(app_id, ', '.join(
+                                    '{} {}'.format(n, i) for i, (n, _) in sorted(current.items())) or 'none read',
+                                    reseed_flag))
+                problems += 1
+            continue
+        app_name, ids = current[app_id]
+        new = ids.get(name)
+        if new in (None, ''):
+            rep.fail(where, 'the {} app on SOAR has no id for {} (not offered, or SOAR\'s ids were not read: give '
+                            'SOAR credentials or --soar-action-ids)'.format(app_name, name))
+            problems += 1
+            continue
+        if str(new) == str(action.get('action')):
+            same += 1
+            continue
+        changed.append((where, str(action.get('action')), new))
+        action['action'] = new
+    if not seen:
+        rep.skip(row, 'the live plan binds no action by SOAR id (before ES 8.8 actions are bound by name): '
+                      'nothing to rebind')
+        return 0
+    if not changed:
+        (rep.ok if not problems else rep.skip)(row, '{} action(s) already bound to the ids SOAR has now; nothing '
+                                                    'written'.format(same))
+        return 0
+    record = dict(live)
+    record.pop('_user', None)
+    code, text = splunkd.call(kv_path('mc_response_templates', key), 'POST', json_body=record)
+    if code not in (200, 201):
+        rep.fail(row, 'HTTP {} {}: nothing rewritten'.format(code, short(text)))
+        return None
+    for where, old, new in changed:
+        rep.ok(where, '{}action id {} -> {}'.format('dry-run: ' if splunkd.dry_run else '', old, new))
+    rep.ok(row, '{} {} action id(s), {} already current; nothing else in the plan changed'.format(
+        'dry-run: would rewrite' if splunkd.dry_run else 'rewrote', len(changed), same))
+    return len(changed)
 
 
 def step_investigation_type(splunkd, rep, template_id, label='5. investigation type'):
@@ -948,11 +1209,20 @@ def step_triage_detection(splunkd, rep, template_id, label='7. AI SOC analyst'):
         rep.fail(row, 'HTTP {} {}'.format(code, short(text)))
 
 
-def connector_record(current, asset_id, actions=SOAR_ACTIONS):
+def connector_record(current, asset_id, actions=SOAR_ACTIONS, enable=None):
+    """The connector's es_ai_settings entry. Every action in `actions` goes on "Ask for approval"
+    (prompt.required). Since 2.0.17 (SO-14) only `enable` (default: the plan's actions among `actions`) are
+    turned on for the agent, and only where actions_ai_triage_status has no value yet: an action switched off
+    by hand stays off, and the app's other actions (scan toolchain, unblock ip, test connectivity) are left as
+    they are."""
+    if enable is None:
+        enable = [a for a, _ in PLAN_ACTIONS if a in actions]
     record = dict(current or {})
     record['is_ai_triage_enabled'] = True
-    record['actions_ai_triage_status'] = dict(record.get('actions_ai_triage_status') or {},
-                                              **dict((a, True) for a in actions))
+    status = dict(record.get('actions_ai_triage_status') or {})
+    for action in enable:
+        status.setdefault(action, True)
+    record['actions_ai_triage_status'] = status
     policy = dict(record.get('actions_policy') or {})
     for action in actions:
         entry = dict(policy.get(action) or {})
@@ -966,9 +1236,10 @@ def connector_record(current, asset_id, actions=SOAR_ACTIONS):
 
 def step_connector_approval(splunkd, rep, app, asset, label='8. Guided Response connector', spec=PATCHBOT_SPEC):
     """A connector on "Ask for approval" (es_ai_settings ai_triage_connectors):
-    every action of the app allowed for the agent with prompt.required = true,
-    its asset as default. Keyed by the SOAR app id; the other connectors are
-    left as they are."""
+    every action of the app with prompt.required = true, its asset as default, and
+    the plan's actions of the app on for the agent unless switched off by hand
+    (connector_record). Keyed by the SOAR app id; the other connectors are left as
+    they are."""
     row = '{} {}'.format(label, spec['name'])
     if not (app and app.get('id') is not None):
         rep.skip(row, '{} SOAR app id unknown (step 4)'.format(spec['name']))
@@ -994,8 +1265,13 @@ def step_connector_approval(splunkd, rep, app, asset, label='8. Guided Response 
     code, text = splunkd.call('{}/configs/conf-es_ai_settings/ai_triage_connectors'.format(MC_NS), 'POST',
                               form={'connectors': json.dumps(connectors)})
     if code in (200, 201):
-        rep.ok(row, '"Ask for approval" on {}, default asset {} (app {}; {} other connector(s) unchanged)'.format(
-            ', '.join(spec['actions']), record.get('default_asset_id'), key, len(connectors) - 1))
+        status = record.get('actions_ai_triage_status') or {}
+        plan = [a for a, _ in PLAN_ACTIONS if a in spec['actions']]
+        off = [a for a in plan if status.get(a) is not True]
+        rep.ok(row, '"Ask for approval" on {}, default asset {} (app {}; {} other connector(s) unchanged); on for '
+                    'the agent: {}{}'.format(', '.join(spec['actions']), record.get('default_asset_id'), key,
+                                             len(connectors) - 1, ', '.join(a for a in plan if a not in off) or 'none',
+                                             '; left off by hand: ' + ', '.join(off) if off else ''))
     else:
         rep.fail(row, 'HTTP {} {}'.format(code, short(text)))
 
@@ -1004,7 +1280,20 @@ def step_connector_approval(splunkd, rep, app, asset, label='8. Guided Response 
 # Verify (read-only)
 # ---------------------------------------------------------------------------
 
-def step_verify(splunkd, rep, app=None, label='9. verify'):
+def step_verify(splunkd, rep, app=None, label='9. verify', apps=None, soar_seen=None):
+    """Read-only. The detection (enabled, investigation type), the plan's four actions, the AI SOC analyst
+    opt-in, and both connectors (2.0.17, SO-03).
+    apps: {app name: (app, asset, {action name: app_action record})} as read from SOAR. A plan action passes
+    only when it is bound to the app SOAR has now and, on ES 8.8, to an action id SOAR has now for it (after a
+    connector install every id changes: run rebind). Each connector passes only when its app and asset are on
+    SOAR and every action is on "Ask for approval" with the plan's actions on for the agent.
+    What cannot be read is reported "not checked" (Reporter.unchecked), never passed: SOAR's action ids
+    without SOAR credentials (the ES pairing proxy returns names only), and a connector with no SOAR at all.
+    soar_seen: whether SOAR was reached at all (an app missing then fails instead of being not checked)."""
+    if apps is None:
+        apps = {SOAR_APP_NAME: (app, None, {})} if app else {}
+    if soar_seen is None:
+        soar_seen = any((triple or (None,))[0] for triple in apps.values())
     code, data = splunkd.get_json(saved_search_path(DETECTION))
     try:
         content = data['entry'][0]['content']
@@ -1016,9 +1305,7 @@ def step_verify(splunkd, rep, app=None, label='9. verify'):
         rep.fail(label + ' detection', 'HTTP {}'.format(code))
     code, live = splunkd.get_json(kv_path('mc_response_templates', load_plan()['_key']))
     if code == 200 and isinstance(live, dict):
-        tasks = [t.get('name') for _, t in iter_tasks(decode_plan(live)) if (t.get('suggestions') or {}).get('actions')]
-        (rep.ok if tasks else rep.skip)(label + ' plan task actions',
-                                        '; '.join(tasks) if tasks else 'no task carries a SOAR action yet')
+        _verify_plan_actions(decode_plan(live) if names_encoded(live) else live, rep, label, apps)
     else:
         rep.fail(label + ' plan', 'HTTP {}'.format(code))
     code, content = _ai_settings(splunkd, 'ai_triage_detections')
@@ -1027,14 +1314,76 @@ def step_verify(splunkd, rep, app=None, label='9. verify'):
             label + ' AI SOC analyst opt-in', TRIAGE_KEY)
     except ValueError as exc:
         rep.fail(label + ' AI SOC analyst opt-in', str(exc))
-    if app and app.get('id') is not None:
-        code, content = _ai_settings(splunkd, 'ai_triage_connectors')
-        try:
-            record = _json_field(content, 'connectors').get(str(app['id'])) or {}
-            asks = [a for a in SOAR_ACTIONS if ((record.get('actions_policy') or {}).get(a) or {}).get(
-                'prompt', {}).get('required')]
-            (rep.ok if len(asks) == len(SOAR_ACTIONS) and record.get('is_ai_triage_enabled') else rep.fail)(
-                label + ' connector approval', '{} of {} action(s) on "Ask for approval", enabled {}'.format(
-                    len(asks), len(SOAR_ACTIONS), record.get('is_ai_triage_enabled')))
-        except ValueError as exc:
-            rep.fail(label + ' connector approval', str(exc))
+    code, content = _ai_settings(splunkd, 'ai_triage_connectors')
+    for spec in SOAR_APPS:
+        _verify_connector(spec, apps.get(spec['name']) or (None, None, {}), content, code, rep, label, soar_seen)
+
+
+def _verify_plan_actions(plan, rep, label, apps):
+    found = {}
+    for _, task, action in plan_actions(plan):
+        found.setdefault(action_name(action), []).append((task.get('name'), action))
+    for name, app_name in PLAN_ACTIONS:
+        row = '{} plan action {}'.format(label, name)
+        bound = found.get(name) or []
+        if not bound:
+            rep.fail(row, 'no plan task carries it: run the plan step (with --reseed-plan on a stack that has a plan)')
+            continue
+        app, _, actions = apps.get(app_name) or (None, None, {})
+        tasks = '; '.join(sorted(set(str(t) for t, _ in bound)))
+        if not (app and app.get('id') is not None):
+            rep.unchecked(row, 'bound on "{}"; the {} app was not read from SOAR'.format(tasks, app_name))
+            continue
+        stale_app = [a for _, a in bound if str(a.get('app_id')) != str(app['id'])]
+        if stale_app:
+            rep.fail(row, 'bound to app id {}, but SOAR\'s {} app is {} now: re-run the plan step with '
+                          '--reseed-plan'.format(stale_app[0].get('app_id'), app_name, app['id']))
+            continue
+        ids = [a for _, a in bound if by_id(a)]
+        if not ids:
+            rep.ok(row, 'bound by name to {} (app {}) on "{}"'.format(app_name, app['id'], tasks))
+            continue
+        soar_id = ((actions or {}).get(name) or {}).get('id')
+        if soar_id in (None, ''):
+            rep.unchecked(row, 'bound to action id {} on "{}"; SOAR\'s action ids were not read (they need SOAR '
+                               'credentials)'.format(', '.join(a['action'] for a in ids), tasks))
+            continue
+        stale = [a['action'] for a in ids if a['action'] != str(soar_id)]
+        if stale:
+            rep.fail(row, 'bound to action id {}, SOAR has {} now (a connector install changes every id): run '
+                          'rebind'.format(', '.join(stale), soar_id))
+        else:
+            rep.ok(row, 'action id {} of {} (app {}) on "{}"'.format(soar_id, app_name, app['id'], tasks))
+
+
+def _verify_connector(spec, triple, content, code, rep, label, soar_seen):
+    app, asset, _ = triple
+    row = '{} connector {}'.format(label, spec['name'])
+    if not (app and app.get('id') is not None):
+        if soar_seen:
+            rep.fail(row, 'the {} app is not installed on SOAR (step 4)'.format(spec['name']))
+        else:
+            rep.unchecked(row, 'no SOAR session or credential, so the app, its asset and its approvals were not read')
+        return
+    if asset and asset.get('id') is not None:
+        rep.ok(row + ' asset', '{} (id {})'.format(spec['asset'], asset['id']))
+    else:
+        rep.fail(row + ' asset', 'asset {} not found on SOAR (step 4)'.format(spec['asset']))
+    if content is None:
+        rep.fail(label + ' connector approval ' + spec['name'], 'es_ai_settings ai_triage_connectors not readable '
+                 '(HTTP {})'.format(code))
+        return
+    try:
+        record = _json_field(content, 'connectors').get(str(app['id'])) or {}
+    except ValueError as exc:
+        rep.fail(label + ' connector approval ' + spec['name'], str(exc))
+        return
+    asks = [a for a in spec['actions'] if ((record.get('actions_policy') or {}).get(a) or {}).get(
+        'prompt', {}).get('required')]
+    status = record.get('actions_ai_triage_status') or {}
+    off = [a for a, n in PLAN_ACTIONS if n == spec['name'] and status.get(a) is not True]
+    good = len(asks) == len(spec['actions']) and record.get('is_ai_triage_enabled') and not off
+    (rep.ok if good else rep.fail)(
+        label + ' connector approval ' + spec['name'], '{} of {} action(s) on "Ask for approval", enabled {}{}'.format(
+            len(asks), len(spec['actions']), record.get('is_ai_triage_enabled'),
+            '; off for the agent: ' + ', '.join(off) if off else ''))

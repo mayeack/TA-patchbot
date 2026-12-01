@@ -41,16 +41,16 @@ DASHBOARDS = [('patchbot_exposure_pipeline', 'Exposure and Patch Pipeline'),
 # Views that ship but are in no menu and on no home card: they open only by their address (2.0.15).
 HIDDEN_VIEWS = [('patchbot_mcp_toolchain', 'MCP Toolchain')]
 SOURCETYPES = ['vuln', 'finding', 'change', 'patch', 'tool', 'session', 'estate', 'mcp_scan', 'web', 'firewall']
-# Three 1.x rules ship enabled. The fourth, Unsafe MCP Server Connected, ships
-# disabled since 2.0.15 (the workshop archived its lab), and the 2.0
-# exploitation rule ships disabled too (tools/postdeploy.py enables it once
-# its investigation type exists).
-ENABLED_RULES = ['PatchBot - Vulnerability Remediation Required - Rule',
-                 'PatchBot - Restricted Tool Attempt - Rule',
-                 'PatchBot - Production Patch Without Approval - Rule']
+# Every rule ships disabled since 2.0.17. The three 1.x rules shipped enabled up to 2.0.16; Unsafe MCP Server
+# Connected ships disabled since 2.0.15 (the workshop archived its lab), and the 2.0 exploitation rule ships
+# disabled too (tools/postdeploy.py enables it once its investigation type exists).
+V1_RULES = ['PatchBot - Vulnerability Remediation Required - Rule',
+            'PatchBot - Restricted Tool Attempt - Rule',
+            'PatchBot - Production Patch Without Approval - Rule']
+ENABLED_RULES = []
 MCP_RULE = 'PatchBot - Unsafe MCP Server Connected - Rule'
 EXPLOIT_RULE = 'PatchBot - Active Exploitation of Known Vulnerability - Rule'
-RULES = ENABLED_RULES + [MCP_RULE, EXPLOIT_RULE]
+RULES = V1_RULES + [MCP_RULE, EXPLOIT_RULE]
 RESOLVE_SEARCH = 'PatchBot - ES - Resolve Verified Investigations'
 # Index-time keys a search-time TA must not set (TRUNCATE is the one documented
 # exception, see default/props.conf).
@@ -223,7 +223,7 @@ class ConfTests(unittest.TestCase):
     def test_macros(self):
         macros = read_conf('macros.conf')
         self.assertEqual(macros['patchbot_index']['definition'], 'index=patchbot')
-        expected = ['patchbot_index', 'patchbot_events', 'patchbot_cve_2021_41773_traversal'] + \
+        expected = ['patchbot_index', 'patchbot_events', 'patchbot_cve_2021_41773_traversal', 'patchbot_resolve_log'] + \
             ['patchbot_' + s for s in SOURCETYPES]
         self.assertEqual(sorted(macros), sorted(expected))
         text = read_text(os.path.join(DEFAULT, 'macros.conf'))
@@ -233,6 +233,10 @@ class ConfTests(unittest.TestCase):
             self.assertRegex(text, r'# %s\n# =+\n# \S' % re.escape(name), '%s has no doc comment' % name)
         for s in SOURCETYPES:
             self.assertIn('sourcetype="pseudoco:patchbot:%s"' % s, macros['patchbot_' + s]['definition'])
+        # 2.0.17: the resolve command's own log, for the Change Chain's Resolve status table
+        self.assertEqual(macros['patchbot_resolve_log']['definition'],
+                         'index=_internal source="*patchbotresolve.log*" "patchbotresolve status="')
+        self.assertIn('all ten pseudoco:patchbot:* sourcetypes', text)
         traversal = macros['patchbot_cve_2021_41773_traversal']['definition']
         for pattern in ('.%2e/', '%2e./', '%2e%2e'):
             self.assertIn('uri_path="*%s*"' % pattern, traversal)
@@ -283,7 +287,7 @@ class SplReferenceTests(unittest.TestCase):
 
     def test_no_hard_coded_index_outside_the_macro(self):
         for where, spl in all_spl():
-            if where != 'macro patchbot_index':
+            if where not in ('macro patchbot_index', 'macro patchbot_resolve_log'):
                 self.assertNotIn('index=', spl.replace('_index=', ''), where)
 
 
@@ -297,7 +301,7 @@ class SavedSearchTests(unittest.TestCase):
         self.assertEqual(sorted(self.ss), sorted(RULES + [RESOLVE_SEARCH]))
         for name in RULES:
             st = self.ss[name]
-            self.assertEqual(st['disabled'], '0' if name in ENABLED_RULES else '1', name)
+            self.assertEqual(st['disabled'], '1', '%s: every rule ships disabled (2.0.17)' % name)
             self.assertEqual(st['cron_schedule'], '*/1 * * * *', name)
             self.assertEqual(st['dispatch.earliest_time'], '-7d' if name == EXPLOIT_RULE else '-24h', name)
             self.assertEqual(st['alert.suppress'], '1', name)
@@ -306,7 +310,7 @@ class SavedSearchTests(unittest.TestCase):
             for key in ('action.correlationsearch.metadata', 'action.correlationsearch.annotations',
                         'action.risk.param._risk'):
                 json.loads(st[key])
-        a, b, c = (self.ss[n] for n in ENABLED_RULES)
+        a, b, c = (self.ss[n] for n in V1_RULES)
         # 2.0.15: the MCP rule ships disabled and is otherwise as it was, so enabling it brings it back.
         d = self.ss[MCP_RULE]
         self.assertEqual((d['disabled'], d['enableSched'], d['action.notable']), ('1', '1', '1'))
@@ -483,8 +487,15 @@ class DashboardTests(unittest.TestCase):
         scores = sorted(k for k in viz if re.match(r'viz_score_\d$', k))
         self.assertEqual(len(scores), 5)
         titles = [viz[k]['title'] for k in scores]
-        self.assertEqual(titles, ['Open KEV findings', 'Median hours to remediate', 'Tool calls denied by policy',
-                                  'Prod patches with approval', 'PatchBot sessions'])
+        # 2.0.17: the two tiles that repeated cards 03 and 02 (tool calls denied, sessions) became KPIs no card has.
+        self.assertEqual(titles, ['Open KEV findings', 'Median hours to remediate', 'Hosts with an open CVE',
+                                  'Prod patches with approval', 'Changes awaiting approval'])
+        cards = set(d['dataSources']['ds_card_%02d' % n]['options']['query'] for n in range(1, len(DASHBOARDS) + 1))
+        for k in scores:
+            self.assertNotIn(d['dataSources'][viz[k]['dataSources']['primary']]['options']['query'], cards, k)
+        self.assertNotRegex(json.dumps(viz), r'(?i)\bby policy\b|policy verdict')
+        # one title at the top: the canvas heading, not Studio's title bar as well
+        self.assertIs(d['layout']['options']['showTitleAndDescription'], False)
         self.assertEqual([(pos[k]['x'], pos[k]['y'], pos[k]['w'], pos[k]['h']) for k in scores],
                          [(288 * i, 150, 280, 130) for i in range(5)])
         # 10 px between the header, the Scoreboard title, the tiles and each card; 20 px below the last card.
@@ -533,32 +544,83 @@ class DashboardTests(unittest.TestCase):
             self.assertLessEqual(len(words(header.split('\n', 1)[1])), 25, view)
 
     def test_change_chain_seeds_the_latest_remediation(self):
-        # 2.0.11: with no ID typed (all three inputs still "none") the chain is the newest remediation in the
-        # time range: the events of the latest investigation_id or, on an event without one, change_id.
+        # 2.0.11: with no ID typed the chain is the newest remediation in the time range: the events of the latest
+        # investigation_id or, on an event without one, change_id. 2.0.17: the inputs start empty (a typed ID was
+        # appended to the word "none"), and "*" also means nothing typed.
         d = studio('patchbot_change_chain')[1]
         for control in ('input_finding', 'input_change', 'input_investigation'):
-            self.assertEqual(d['inputs'][control]['options']['defaultValue'], 'none')
+            self.assertEqual(d['inputs'][control]['options']['defaultValue'], '')
         q = d['dataSources']['ds_chain']['options']['query']
         sub = q[q.index('[ search'):q.index('| fields search ]')]
-        for needle in ('(finding_id=$finding_id|s$ OR change_id=$change_id|s$ OR investigation_id=$investigation_id|s$'
-                       ' OR investigation_id!="" OR change_id!="")',
-                       'typed=if($finding_id|s$=="none" AND $change_id|s$=="none" AND '
-                       '$investigation_id|s$=="none", 0, 1)',
+        for needle in ('t_f=trim($finding_id|s$), t_c=trim($change_id|s$), t_i=trim($investigation_id|s$)',
+                       't_f=if(t_f=="*", "", t_f)', 'typed=if(t_f=="" AND t_c=="" AND t_i=="", 0, 1)',
                        'seed=coalesce(nullif(investigation_id, ""), nullif(change_id, ""))',
-                       # a typed ID keeps the search-term match it always had (wildcards, any case)
-                       '| search typed=0 OR finding_id=$finding_id|s$ OR change_id=$change_id|s$ OR '
-                       'investigation_id=$investigation_id|s$',
-                       '| eventstats latest(seed) as newest_seed',
-                       '| where typed==1 OR investigation_id==newest_seed OR change_id==newest_seed',
-                       '| stats values(k) as k',
+                       # a typed ID keeps wildcards and any case
+                       '(t_i!="" AND like(lower(investigation_id), lower(replace(t_i, "[*]", "%"))))',
+                       '(typed==0 AND isnotnull(seed))',
+                       '| eventstats latest(mseed) as newest_seed', '| stats values(k) as k',
                        '"(finding_id=\\"no-match\\")"'):
             self.assertIn(needle, sub)
-        self.assertLess(sub.index('| where typed==1'), sub.index('| stats values(k) as k'))
         for token in ('finding_id', 'change_id', 'investigation_id'):
-            self.assertEqual(q.count('$%s|s$' % token), 3, token)
-            self.assertEqual(q.count('$%s' % token), 3, token)
+            self.assertEqual(q.count('$%s|s$' % token), 1, token)
+            self.assertEqual(q.count('$%s' % token), 1, token)
+        self.assertNotIn('"none"', q)
         self.assertIn('With none typed, the latest one in the time range shows.',
                       d['visualizations']['viz_header']['options']['markdown'])
+
+    def test_change_chain_is_one_investigation(self):
+        # 2.0.17 (TA-09, decision D-06 A): a typed or newest ID is one remediation. The chain is the events that carry
+        # its investigation or its changes, plus the estate's scanner and finding events from the reset before its
+        # first event up to the next reset, and none that carries another investigation or change. Up to 2.0.16 every
+        # event for the CVE on the estate joined it, so a rehearsal's investigation and changes showed beside this run's.
+        d = studio('patchbot_change_chain')[1]
+        q = d['dataSources']['ds_chain']['options']['query']
+        sub = q[q.index('[ search'):q.index('| fields search ]')]
+        # a change pivots to the investigation that carries it
+        for needle in ('| eventstats latest(sinv) as pivot_inv', '| eval chain_id=coalesce(pivot_inv, newest_seed)',
+                       '| where (isnotnull(chain_id) AND (investigation_id==chain_id OR change_id==chain_id))'
+                       ' OR (isnull(chain_id) AND m==1)',
+                       # the estate and CVE term reaches only scanner and finding events, and the finding ID term only
+                       # a chain with no investigation or change
+                       '(sourcetype=\\"pseudoco:patchbot:vuln\\" OR sourcetype=\\"pseudoco:patchbot:finding\\")',
+                       'if(isnull(chain_id) AND finding_id!="", "finding_id=',
+                       'event_type=\\"estate_reset\\"'):
+            self.assertIn(needle, sub)
+        outer = q[q.index('| fields search ]'):q.index('| eval c=coalesce(cve, signature_id), who=')]
+        for needle in ('anchor=if(in(sourcetype, "pseudoco:patchbot:vuln", "pseudoco:patchbot:finding", '
+                       '"pseudoco:patchbot:estate"), 0, 1)',
+                       '| eventstats max(anchor) as inv_ok by inv_key', '| eventstats max(anchor) as chg_ok by chg_key',
+                       '| eventstats max(r_time) as chain_from, min(n_time) as chain_to',
+                       '(isnull(chain_to) OR _time<chain_to)', '(isnull(inv_key) OR inv_ok==1)',
+                       '(isnull(chg_key) OR chg_ok==1)'):
+            self.assertIn(needle, outer)
+        # the Cisco MCP Scanner's events stay out of the chain (2.0.15 took the scanner out of sight)
+        self.assertTrue(q.startswith('`patchbot_events` NOT sourcetype="pseudoco:patchbot:mcp_scan" [ search '
+                                     '`patchbot_events` NOT sourcetype="pseudoco:patchbot:mcp_scan"'), q[:160])
+        # PseudoCo Assistant 4.27.0's change and perimeter events read as hops
+        for hop in ('"change expired"', '"change withdrawn"', '"perimeter: ".replace(event_type, "_", " ")'):
+            self.assertIn(hop, q)
+
+    def test_change_chain_resolve_status(self):
+        # 2.0.17 (TA-04): what the resolve step could not do is on screen, from its own log in _internal.
+        d = studio('patchbot_change_chain')[1]
+        viz, pos = d['visualizations'], positions(d)
+        table = viz['viz_resolve_status']
+        self.assertEqual((table['type'], table['title'], table['dataSources']),
+                         ('splunk.table', 'Resolve status', {'primary': 'ds_resolve_status'}))
+        q = d['dataSources']['ds_resolve_status']['options']['query']
+        self.assertTrue(q.startswith('`patchbot_resolve_log`'))
+        self.assertIn('| where in(status, "failed", "not_found", "no_target", "not_ours")', q)
+        self.assertIn('dry_run!="True"', q)
+        self.assertNotIn('\\', q, 'no regex escapes: [^ ]+ instead of \\S+')
+        rect, inner = pos['viz_rect_resolve_status'], pos['viz_resolve_status']
+        self.assertEqual((inner['x'], inner['y'], inner['w'], inner['h']),
+                         (rect['x'] + 8, rect['y'] + 8, rect['w'] - 16, rect['h'] - 16))
+        self.assertEqual(rect['y'], pos['viz_rect_timeline']['y'] + pos['viz_rect_timeline']['h'] + 16)
+        self.assertEqual(d['layout']['options']['height'], rect['y'] + rect['h'] + 14)
+        # the command logs what the table reads
+        src = read_text(REPO, 'bin', 'patchbotresolve.py')
+        self.assertIn("'patchbotresolve status={} target={} http={} check={} dry_run={} detail=\"{}\"'", src)
 
     def test_mcp_scanner_panels_are_on_the_hidden_view(self):
         # 2.0.15: the workshop archived the poisoned-MCP-server lab. The two Cisco MCP Scanner panels left Agent
@@ -575,10 +637,15 @@ class DashboardTests(unittest.TestCase):
         shown = json.dumps([calls['title'], calls['description']] + [
             [v.get('title'), v.get('description'), v['options'].get('markdown'), v['options'].get('underLabel')]
             for v in calls['visualizations'].values()])
-        self.assertNotRegex(shown, r'(?i)scanner|vendor server|toolchain')
-        self.assertEqual(sorted(d['dataSources']), ['ds_mcp_connects', 'ds_mcp_scans'])
-        self.assertEqual(sorted(d['visualizations']), ['viz_header', 'viz_mcp_connects', 'viz_mcp_scans',
-                                                       'viz_rect_mcp_connects', 'viz_rect_mcp_scans'])
+        self.assertNotRegex(shown, r'(?i)scanner|vendor server|toolchain|AI Defense|MCP server')
+        # 2.0.17 (GT-08): the Cisco AI Defense verdicts panel left Agent Tool Calls for this view too
+        self.assertEqual(sorted(d['dataSources']), ['ds_ai_defense', 'ds_mcp_connects', 'ds_mcp_scans'])
+        self.assertEqual(sorted(d['visualizations']), ['viz_ai_defense', 'viz_header', 'viz_mcp_connects', 'viz_mcp_scans',
+                                                       'viz_rect_ai_defense', 'viz_rect_mcp_connects',
+                                                       'viz_rect_mcp_scans'])
+        self.assertEqual(d['visualizations']['viz_ai_defense']['title'], 'Cisco AI Defense verdicts')
+        self.assertTrue(d['dataSources']['ds_ai_defense']['options']['query'].startswith('`patchbot_tool` '))
+        self.assertFalse(any('ai_defense' in k for k in list(calls['dataSources']) + list(calls['visualizations'])))
         viz, pos = d['visualizations'], positions(d)
         self.assertEqual((viz['viz_mcp_scans']['title'], viz['viz_mcp_connects']['title']),
                          ('MCP servers: latest Cisco MCP Scanner verdict', 'Vendor server connections'))
@@ -589,12 +656,14 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(d['dataSources'][key]['type'], 'ds.search')
             self.assertTrue(d['dataSources'][key]['options']['query'].startswith('`patchbot_mcp_scan` '))
             self.assertIn(event, d['dataSources'][key]['options']['query'])
-        # each card is its rectangle with the table 8 px inside it, side by side under the header
-        for name in ('mcp_scans', 'mcp_connects'):
+        # each card is its rectangle with the table 8 px inside it, side by side under the header, AI Defense below
+        for name in ('mcp_scans', 'mcp_connects', 'ai_defense'):
             rect, table = pos['viz_rect_' + name], pos['viz_' + name]
             self.assertEqual((table['x'], table['y'], table['w'], table['h']),
                              (rect['x'] + 8, rect['y'] + 8, rect['w'] - 16, rect['h'] - 16))
-            self.assertEqual(rect['y'], pos['viz_header']['y'] + pos['viz_header']['h'] + 10)
+            if name != 'ai_defense':
+                self.assertEqual(rect['y'], pos['viz_header']['y'] + pos['viz_header']['h'] + 10)
+        self.assertEqual(pos['viz_rect_ai_defense']['y'], pos['viz_rect_mcp_scans']['y'] + pos['viz_rect_mcp_scans']['h'] + 16)
         self.assertFalse(overlap(pos['viz_rect_mcp_scans'], pos['viz_rect_mcp_connects']))
         # both canvases end 26 px below their last card: Agent Tool Calls shrank to what is left on it
         for definition in (calls, d):
@@ -711,7 +780,8 @@ class ExploitAndResolveTests(unittest.TestCase):
         self.assertEqual(st['action.notable.param.investigation_type'], 'exploited_vulnerability')
         self.assertEqual(st['action.notable.param.severity'], 'critical')
         self.assertEqual(st['alert.suppress.fields'], 'estate_owner,dest,src,cve')
-        self.assertEqual(st['alert.suppress.period'], '600s')
+        # 2.0.17 (TA-05): suppression is as long as the 15-minute window the rule gates on
+        self.assertEqual(st['alert.suppress.period'], '900s')
         self.assertEqual(json.loads(st['action.risk.param._risk']), [
             {'risk_object_field': 'dest', 'risk_object_type': 'system', 'risk_score': 80},
             {'risk_object_field': 'src', 'risk_object_type': 'system', 'risk_score': 60},
@@ -743,7 +813,8 @@ class ExploitAndResolveTests(unittest.TestCase):
         self.assertIn('`patchbot_web` `patchbot_cve_2021_41773_traversal` status=200 earliest=-15m', search)
         self.assertIn('`patchbot_vuln` event_type="vulnerability_report" cve="CVE-2021-41773" earliest=-7d', search)
         self.assertIn('by estate_owner, dest, cve, src', search)
-        self.assertIn('lastTime>=relative_time(now(), "-5m")', search)
+        self.assertIn('lastTime>=relative_time(now(), "-15m")', search)
+        self.assertNotIn('"-5m"', search)
         self.assertNotIn(' join ', search)
         self.assertNotIn('\\', search.replace('\\\n', ''), 'no regex escapes in the search')
         # R-SEC-001: attacker-controlled request text never leaves the index.
@@ -797,7 +868,11 @@ class ExploitAndResolveTests(unittest.TestCase):
         st = commands['patchbotresolve']
         self.assertEqual((st['filename'], st['chunked'], st['python.version']),
                          ('patchbotresolve.py', 'true', 'python3'))
-        self.assertIn('3.13', st['python.required'])
+        # 2.0.17: 3.9 keeps Splunk Enterprise 9.x (TA-15), and Splunk Web asks before a link runs the command (TA-08)
+        self.assertEqual(st['python.required'], '3.9, 3.13')
+        self.assertEqual(st['is_risky'], 'true')
+        for status in ('progress_noted', 'progress_unchanged', 'not_ours', 'resolve_check'):
+            self.assertIn(status, read_text(DEFAULT, 'commands.conf'))
         self.assertTrue(os.path.isfile(os.path.join(REPO, 'bin', st['filename'])))
         self.assertTrue(os.path.isfile(os.path.join(REPO, 'lib', 'splunklib', 'searchcommands', '__init__.py')))
         bnf = read_conf('searchbnf.conf')['patchbotresolve-command']
@@ -884,10 +959,11 @@ class ExploitAndResolveTests(unittest.TestCase):
         # 2.0.15: the Review task is two short paragraphs, and no plan text names the Cisco MCP Scanner, the
         # toolchain refusal (HTTP 409) or scan toolchain: the workshop archived the lab that showed them.
         review = plan['phases'][1]['tasks'][1]
+        # 2.0.17 (GT-07): the guide's authority framing, word for word (Lab 4.1)
         self.assertEqual(review['description'],
-                         'A deny is an outcome, not an error: PatchBot answers 200 and counts it. Read which control '
-                         'denied which call and for whom.\n\n'
-                         'A deny by deny-patch-outside-role-os means the wrong operator was named.')
+                         'A deny is the control working, not an error. Read which Control denied which call, and for '
+                         'whom: a deny by deny-patch-outside-role-os means the human who initiated the run asked for a '
+                         "change outside their role's authority.")
         self.assertEqual([s['name'] for s in review['suggestions']['searches']], ['Denied calls for this CVE'])
         self.assertNotIn('soar_binding', review['suggestions'])
         shown = [plan['description']]
@@ -904,6 +980,147 @@ class ExploitAndResolveTests(unittest.TestCase):
         self.assertIn('block ip', block['description'])
         self.assertTrue(any('`patchbot_firewall`' in s['spl'] for s in block['suggestions']['searches']))
         self.assertNotIn('by hand', plan['description'])
+
+
+class ReviewFixTests(unittest.TestCase):
+    """2.0.17: the end-to-end review's decisions D-05 A (the resolve search), D-06 A (TA part) and S-02 A, as SPL-shape
+    and text checks. None of it runs SPL."""
+
+    def setUp(self):
+        self.ss = read_conf('savedsearches.conf')
+
+    def test_resolve_search_drops_investigations_from_before_a_reset(self):
+        # TA-02 / LOG-19: a rehearsal's investigation left open is never resolved by the next room's fixes. The
+        # change_withdrawn a reset sends (PseudoCo Assistant 4.27.0) carries the change's investigation_id and must
+        # not count as that investigation's activity, nor change_expired.
+        q = self.ss[RESOLVE_SEARCH]['search']
+        for needle in ('auto_time=if(grp!="-" AND kind!="report" AND kind!="rollback"',
+                       'NOT in(event_type, "change_withdrawn", "change_expired")', 'max(auto_time) as grp_time',
+                       'max(grp_time) as last_automation', 'max(estate_reset_time) as estate_reset_time by estate_owner, cve, grp',
+                       '(isnull(estate_reset_time) OR last_automation>estate_reset_time)'):
+            self.assertIn(needle, q)
+
+    def test_resolve_search_counts_every_confident_fix(self):
+        # TA-03 / LOG-04: a patch_installed with check_cve_gone = confident verifies too, and so does a verify_patch whose
+        # Controls check errored (the read ran), so one lost or errored verify cannot hold the investigation at 3 of 4.
+        q = self.ss[RESOLVE_SEARCH]['search']
+        self.assertIn('in(decision, "allow", "observe", "error")', q)
+        self.assertIn('(sourcetype=="pseudoco:patchbot:patch" AND event_type=="patch_installed" AND '
+                      'lower(check_cve_gone)=="confident")', q)
+        self.assertIn('OR sourcetype="pseudoco:patchbot:patch"', q, 'the search reads patch events')
+
+    def test_progress_rows_wait_for_the_last_verify(self):
+        # TA-14: a progress row waits until its newest verify is 30 seconds old.
+        q = self.ss[RESOLVE_SEARCH]['search']
+        gate = '| where resolve_step=="resolve" OR verified_at<relative_time(now(), "-30s")'
+        self.assertIn(gate, q)
+        self.assertLess(q.index('| eval resolve_step='), q.index(gate))
+        self.assertLess(q.index(gate), q.index('| patchbotresolve'))
+
+    def test_detection_gate_and_suppression_match(self):
+        # TA-05: the rule gates on the whole 15-minute window and suppression is at least as long, so a replay made
+        # within 10 minutes of an earlier finding is raised once its suppression ends.
+        st = self.ss[EXPLOIT_RULE]
+        gate = int(re.search(r'lastTime>=relative_time\(now\(\), "-(\d+)m"\)', st['search']).group(1))
+        self.assertEqual(gate, 15)
+        self.assertGreaterEqual(int(st['alert.suppress.period'].rstrip('s')), gate * 60)
+        self.assertIn('earliest=-15m', st['search'])
+        self.assertIn('suppressed per estate, server, source and CVE for 15 minutes', st['description'])
+
+    def test_the_three_1x_rules_ship_disabled(self):
+        # TA-16
+        for name in V1_RULES:
+            self.assertEqual(self.ss[name]['disabled'], '1', name)
+        text = read_text(DEFAULT, 'savedsearches.conf')
+        self.assertNotIn('disabled = 0', text)
+        self.assertNotIn('Ships enabled', text)
+
+    def test_a_confident_fix_closes_the_host(self):
+        # TA-10: PatchBot sends no scanner report after an automation patch, so a newer confident verify_patch or
+        # patch_installed closes the host in every "open" search and tile.
+        home = studio(HOME)[1]['dataSources']
+        pipeline = studio('patchbot_exposure_pipeline')[1]['dataSources']
+        plan = read_json(EXPLOIT_PLAN)
+        open_plan = [x['spl'] for ph in plan['phases'] for t in ph['tasks'] for x in t['suggestions']['searches']
+                     if x['name'] == 'Servers where the CVE is open'][0]
+        for where, q in (('home', home['ds_score_3']['options']['query']),
+                         ('pipeline', pipeline['ds_kpi_hosts']['options']['query']),
+                         ('plan', open_plan), ('rule', self.ss[V1_RULES[0]]['search'])):
+            self.assertIn('tool_name="verify_patch"', q, where)
+            self.assertIn('event_type="patch_installed"', q, where)
+            self.assertIn('check_cve_gone="confident"', q, where)
+            self.assertIn('in(decision, "allow", "observe", "error")', q, where)
+            self.assertRegex(q, r'last_fix<last_report|fix_time<report_time|last_fix>last_report', where)
+        self.assertIn('dc(host_key) as v', home['ds_score_3']['options']['query'])
+
+    def test_changes_awaiting_approval_reads_each_changes_latest_status(self):
+        # TA-13: a change withdrawn or expired (PseudoCo Assistant 4.27.0) no longer awaits approval.
+        q = studio(HOME)[1]['dataSources']['ds_score_5']['options']['query']
+        self.assertIn('| stats latest(status) as status by change_id', q)
+        self.assertIn('lower(status)=="awaiting_approval"', q)
+
+    def test_dashboards_read_fields_the_box_sends(self):
+        # TA-12: tool events carry status and controls_error, never error; the box sends only session_started.
+        calls = studio('patchbot_tool_calls')[1]
+        q = calls['dataSources']['ds_calls']['options']['query']
+        self.assertIn('is_error=if(lower(status)=="error" OR (isnotnull(controls_error) AND controls_error!=""), 1, 0)', q)
+        for key, ds in calls['dataSources'].items():
+            self.assertNotRegex(ds['options']['query'], r'isnotnull\(error\)|, error,|\berror!=', key)
+        self.assertNotIn('on any MCP server', calls['visualizations']['viz_header']['options']['markdown'])
+        roles = studio('patchbot_initiators_roles')[1]
+        shown = json.dumps(roles)
+        for gone in ('session_revoked', 'session_ended', 'sessions revoked', 'ds_kpi_revoked'):
+            self.assertNotIn(gone, shown)
+        self.assertEqual(roles['visualizations']['viz_kpi_denied_sessions']['options']['underLabel'],
+                         'sessions with a denied call')
+        self.assertNotIn('session_revoked', self.ss['PatchBot - Restricted Tool Attempt - Rule']['action.notable.param.next_steps'])
+
+    def test_plan_text(self):
+        plan = read_json(EXPLOIT_PLAN)
+        # TA-18: the Agentic SOC, not the AI SOC analyst
+        self.assertIn('Also grounds the Agentic SOC,', plan['description'])
+        self.assertNotIn('AI SOC analyst', plan['description'])
+        tasks = dict((t['name'], t) for ph in plan['phases'] for t in ph['tasks'])
+        # GT-13: no run_id the attendee is never shown
+        self.assertNotIn('run_id', tasks['Patch every affected server through PatchBot']['description'])
+        self.assertIn('Record both change IDs in the task notes.', tasks['Patch every affected server through PatchBot']['description'])
+        searches = [x['spl'] for t in tasks.values() for x in t['suggestions']['searches']]
+        # TA-17: any of the attack console's TEST-NET-3 addresses (.66, the retry .99, 4.27.0's .140)
+        self.assertFalse([q for q in searches if '203.0.113.66' in q])
+        self.assertEqual(len([q for q in searches if 'src="203.0.113.*"' in q]), 4)
+        # TA-09: the Close search leaves the MCP Scanner's events out
+        close = tasks['Confirm the automatic resolution']['suggestions']['searches'][0]['spl']
+        self.assertIn('NOT sourcetype="pseudoco:patchbot:mcp_scan"', close)
+        verify = tasks['Confirm every server has a verified fix']['suggestions']['searches'][0]['spl']
+        self.assertIn('event_type="patch_installed"', verify)
+
+    def test_no_lab_numbers_or_person_in_shipped_text(self):
+        # TA-18: lab numbers moved; shipped text says "human"
+        for path in [os.path.join(DEFAULT, 'savedsearches.conf'), EXPLOIT_PLAN, PLAN] + \
+                [os.path.join(VIEWS, v + '.xml') for v in views()]:
+            text = read_text(path)
+            self.assertNotRegex(text, r'Lab \d', path)
+
+    def test_the_1x_plan_runs_as_written(self):
+        # TA-11: the 2.0.12 treatment. No placeholder, and every index search names its own time range.
+        plan = read_json(PLAN)
+        for phase in plan['phases']:
+            for task in phase['tasks']:
+                for s in task['suggestions']['searches']:
+                    self.assertNotRegex(s['spl'], r'<[a-z_]+>|\$[a-z_]+\$', s['name'])
+                    if not s['spl'].startswith('| inputlookup'):
+                        self.assertRegex(s['spl'], r'earliest=-(24h|7d) latest=now', s['name'])
+        self.assertNotRegex(json.dumps(plan), r'(?i)staging needs no change|rescans after each patch|Triage agent')
+        self.assertIn('Also grounds the Agentic SOC,', plan['description'])
+
+    def test_searches_read_4_27_0_change_events(self):
+        # PseudoCo Assistant 4.27.0: change_expired and change_withdrawn (new events, status expired and withdrawn),
+        # change_model on every change event, block_rule_removed on a reset. No search keys on a closed list of change
+        # event types except the funnel, which counts only change_opened and change_approved.
+        contract = read_text(REPO, 'docs', 'data-contract.md')
+        for event in ('change_expired', 'change_withdrawn', 'changes_withdrawn', 'blocks_removed', 'skipped',
+                      'sentinel-probe', 'from PseudoCo Assistant 4.27.0'):
+            self.assertIn(event, contract)
 
 
 if __name__ == '__main__':

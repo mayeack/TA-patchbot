@@ -41,7 +41,7 @@
             "type": "ds.search",
             "name": "Hosts with an open CVE",
             "options": {
-                "query": "`patchbot_vuln` event_type=\"vulnerability_report\"\n| stats latest(status) as status by estate_owner, dest, cve\n| where lower(status)==\"open\"\n| eval host_key=estate_owner.\":\".dest\n| stats dc(host_key) as v"
+                "query": "(`patchbot_vuln` event_type=\"vulnerability_report\") OR (`patchbot_tool` event_type=\"tool_call\" tool_name=\"verify_patch\" check_cve_gone=\"confident\") OR (`patchbot_patch` event_type=\"patch_installed\" check_cve_gone=\"confident\")\n| eval cve=upper(coalesce(cve, signature_id)), report_time=if(sourcetype==\"pseudoco:patchbot:vuln\", _time, null()), r_status=if(isnotnull(report_time), lower(status), null()), fix_time=if(sourcetype==\"pseudoco:patchbot:patch\" OR (sourcetype==\"pseudoco:patchbot:tool\" AND in(decision, \"allow\", \"observe\", \"error\")), _time, null())\n| stats max(report_time) as last_report, latest(r_status) as status, max(fix_time) as last_fix by estate_owner, dest, cve\n| where status==\"open\" AND (isnull(last_fix) OR last_fix<last_report)\n| eval host_key=estate_owner.\":\".dest\n| stats dc(host_key) as v"
             }
         },
         "ds_kpi_ttr": {
@@ -174,7 +174,7 @@
             "options": {
                 "backgroundColor": "#31373E",
                 "majorColor": "#FFFFFF",
-                "underLabel": "hosts with an open CVE (latest report)",
+                "underLabel": "hosts with an open CVE and no fix since",
                 "sparklineDisplay": "off",
                 "trendDisplay": "off",
                 "numberPrecision": 0

@@ -66,7 +66,7 @@ connector format, so the apps install on the SOAR instance, not on the Splunk se
 <tbody>
 <tr>
 <td><code>patchbot/</code></td>
-<td>Source of the <strong>PatchBot</strong> connector, 1.1.0</td>
+<td>Source of the <strong>PatchBot</strong> connector, 1.1.1</td>
 </tr>
 <tr>
 <td><code>patchbot.tgz</code></td>
@@ -74,7 +74,7 @@ connector format, so the apps install on the SOAR instance, not on the Splunk se
 </tr>
 <tr>
 <td><code>perimeter_firewall/</code></td>
-<td>Source of the <strong>Perimeter Firewall</strong> connector, 1.0.0</td>
+<td>Source of the <strong>Perimeter Firewall</strong> connector, 1.0.1</td>
 </tr>
 <tr>
 <td><code>perimeter_firewall.tgz</code></td>
@@ -104,7 +104,7 @@ automation API (<code>docs/patchbot-automation-api.md</code> in the DemoBot repo
 <tr>
 <td>patch servers</td>
 <td><code>POST /remediate</code></td>
-<td>Patches a CVE as the operator. The standard change for the non-production servers is applied automatically, and the normal change for production waits for approval on PatchBot's Change Board. The summary counts patched, awaiting approval, denied, failed and already-fixed servers. A deny is an outcome, not an error</td>
+<td>Patches a CVE as the operator. The standard change for the non-production servers is applied automatically, and the normal change for production waits for approval on PatchBot's Change Board. The summary counts patched, awaiting approval, awaiting apply change, denied, failed and already-fixed servers, and expired changes. A deny is an outcome, not an error, and so is an estate where the CVE is open nowhere: "Nothing to patch" (1.1.1)</td>
 </tr>
 <tr>
 <td>get change status</td>
@@ -123,6 +123,61 @@ automation API (<code>docs/patchbot-automation-api.md</code> in the DemoBot repo
 </tr>
 </tbody>
 </table></div>
+<h3 id="what-111-changed-ta-patchbot-2017">What 1.1.1 changed (TA-patchbot 2.0.17)</h3>
+<p>PatchBot 1.1.1 and Perimeter Firewall 1.0.1 come from the 2026-11-30 review. A connector install
+changes every SOAR action id, so after installing them run the post-deploy <code>rebind</code> step and then
+<code>verify</code> (<code>tools/es-premier-runbook.md</code>).</p>
+<ul>
+<li><strong>Timeouts per action.</strong> 1.1.0 waited 180 s on every call, but the Cloudflare tunnel in front of
+  the box gives up at about 100 s (HTTP 524). PatchBot: test connectivity and get change status
+  20 s; patch servers, apply change and scan toolchain 90 s. Perimeter Firewall: test connectivity
+  20 s, block ip and unblock ip 30 s.</li>
+<li><strong>No answer is not "cannot reach".</strong> A request that went out with no answer (a read timeout, a
+  dropped connection, or a 504 or 524 from the tunnel) fails with "PatchBot did not answer within
+  90 s; the run may still be in progress", followed by what to do first: check the Change Board or
+  run get change status before running patch servers again, and run get change status for the
+  change before running apply change again. For block ip and unblock ip it says the rule may
+  already have changed and that both are safe to run again. "cannot reach" is kept for a request
+  that never left (DNS, a refused connection, a connect timeout or the TLS handshake).</li>
+<li><strong>Nothing to patch is a success.</strong> patch servers on an estate where the CVE is open on no server
+  (once a room's first apply change has run, for example) answers 404 "... is not open on any
+  server" on a box older than PseudoCo Assistant 4.27.0. The action now succeeds with every count
+  0 and the message "Nothing to patch: the CVE is no longer open on any server (CVE-...)". 4.27.0
+  answers 200 instead, with an <code>already_fixed</code> row per server (each verified again) and its own
+  summary, which the action shows. unblock ip of an address that is not blocked
+  succeeds too: "... was not blocked at the perimeter: nothing to remove" (summary <code>was_blocked</code>
+  false). Every other 404 is still a failure.</li>
+<li><strong>Audit fields never fail an action.</strong> <code>investigation_id</code>, <code>finding_id</code> and <code>requested_by</code> are
+  cleaned instead of refused, in both connectors: an ID keeps its first token (ES-00002 from
+  "ES-00002, ES-00003") and the characters the resolve step accepts; <code>requested_by</code> keeps a display
+  name ("Security Assistant"). Both are cut to the box's 128 characters. A value that still holds
+  an unresolved ES token is left out, and the message ends with a note that says so. cve,
+  operator, servers, change_id and ip stay strict.</li>
+<li><strong>Tunnel and proxy answers are named as such.</strong> "automation is disabled on this box" appears only
+  when the box's own JSON answer says so. Any other 502 or 503, and any answer that is not JSON,
+  is reported as "did not answer through its tunnel or proxy (HTTP N)", with the page's title or
+  text and no HTML. A 200 page that is not the API fails too.</li>
+<li><strong>Perimeter Firewall 422.</strong> Names the refused field and the rule, as PatchBot's does, never the
+  raw validation list or the value.</li>
+<li><strong>Test connectivity reads on and off.</strong> "Agent Observability Controls on, Duo on" from the box's
+  types (<code>controls_mode</code> agent_observability or local, <code>duo_mode</code> a boolean), not "Duo True".</li>
+<li><strong>Output paths.</strong> <code>changes.*.template_title</code> and <code>template_criteria</code> (and their get change status
+  pair) are gone: PatchBot never sent them. The <code>toolchain</code> block in a patch servers result is
+  optional: PseudoCo Assistant 4.27.0 no longer sends it on a 200, and a result without it needs
+  nothing.</li>
+<li><strong>PseudoCo Assistant 4.27.0.</strong></li>
+<li>A re-run on the shared estate reports the open normal change as it stands. Its servers are
+    <code>awaiting_apply</code> once it is approved and waits for apply change, and the summary counts them
+    (<code>awaiting_apply</code>).</li>
+<li>A run lists in <code>expired</code> the approved changes whose two-hour window closed before they were
+    applied, and the summary counts them (<code>expired_changes</code>).</li>
+<li>The <code>changes</code> gain <code>reused</code>, <code>window_start</code> and <code>window_end</code>, and a normal change's rows
+    <code>change_status</code>. A normal change's window opens at its approval, and get change status names it.</li>
+<li>apply change on an expired change fails with "Change CHG-... cannot be applied: the change's
+    window has expired; run patch servers to open a fresh change".</li>
+<li>A 503 with <code>"retry": true</code> ("Duo is unavailable, retry") is a failure to run again in a minute,
+    not "automation is disabled".</li>
+</ul>
 <h3 id="apply-change-110">apply change (1.1.0)</h3>
 <p>The Change Board's approval only records the decision. Splunk SOAR then tells PatchBot to apply
 the approved change, so the hand-off runs Change Board -&gt; Enterprise Security -&gt; PatchBot and never
@@ -175,8 +230,9 @@ and the change stays <code>approved</code>.</p>
 <li>HTTP 403: the change's requester of record can no longer be identified.</li>
 <li>HTTP 404: no such change, or a change outside the automation estate. A box whose PatchBot build
   has no apply route answers 404 too.</li>
-<li>HTTP 422: a field is too long (PatchBot takes IDs up to 128 characters and a reason up to 500).
-  The message names the field, never its value. patch servers maps it the same way.</li>
+<li>HTTP 422: a field is too long or malformed (PatchBot takes IDs up to 128 characters and a reason
+  up to 500; since 1.1.1 the connector cuts the IDs to 128 itself). The message names the field,
+  never its value. patch servers maps it the same way.</li>
 </ul>
 <p><strong>Apply-on-approval.</strong> <code>PATCHBOT_APPLY_ON_APPROVAL</code> in the box's <code>.env</code> decides what an approval
 does. <code>true</code>, the default, is how every box behaved before the apply route: the approval itself
@@ -198,7 +254,9 @@ scanner finding is on a tool a deny Control refuses for every role, such as Patc
 and <code>stop_service</code> under <code>deny-restricted-tools</code>. A severity (<code>HIGH</code> and so on) or <code>UNSCANNED</code> does
 not pass. patch servers and scan toolchain put the compensated servers and their controls in the
 summary (<code>toolchain_compensated</code> or <code>compensated_servers</code>, plus <code>compensating_controls</code>) and at the
-end of the message. Only an overall <code>unsafe</code> or <code>unscanned</code> toolchain refuses a job (HTTP 409).</p>
+end of the message. Only an overall <code>unsafe</code> or <code>unscanned</code> toolchain refuses a job (HTTP 409).
+The block is optional in a patch servers result (1.1.1): without it the summary's <code>toolchain</code> is
+empty and the message has no toolchain note.</p>
 <p>Asset fields:</p>
 <ul>
 <li><code>base_url</code>: the box, for example <code>https://pseudocoassistant.com</code>. The connector adds
@@ -212,10 +270,12 @@ end of the message. Only an overall <code>unsafe</code> or <code>unscanned</code
 apply change patches the estate's production servers, and every result carries
 <code>"simulated": false</code>. Guard rails, all checked before any HTTP call:</p>
 <ul>
-<li>every ID-like parameter must match a strict pattern: cve, operator, servers, investigation_id,
-  finding_id, requested_by and change_id;</li>
-<li>a value that still holds <code>$</code> (or <code>%24</code>, Mission Control's encoded form) is an unresolved ES
-  token and is refused;</li>
+<li>the parameters that say what to do must match a strict pattern: cve, operator, servers and
+  change_id; one that still holds <code>$</code> (or <code>%24</code>, Mission Control's encoded form) is an unresolved
+  ES token and is refused;</li>
+<li>the audit fields investigation_id, finding_id and requested_by are cleaned and cut to 128
+  characters, never refused; one that holds an unresolved token is left out and the message says
+  so (1.1.1);</li>
 <li>the access key and token are never logged or returned;</li>
 <li>redirects are not followed, so a redirect cannot carry the credentials elsewhere;</li>
 <li>standard library only, Python 3.9 and 3.13.</li>
@@ -251,7 +311,7 @@ Cisco Secure Firewall. It is a separate product from PatchBot and only shares th
 <tr>
 <td>unblock ip</td>
 <td><code>POST /api/perimeter/unblock</code></td>
-<td>Removes the rule (HTTP 404 when the address is not blocked)</td>
+<td>Removes the rule. An address that is not blocked (the box's HTTP 404) succeeds with "was not blocked" (1.0.1)</td>
 </tr>
 </tbody>
 </table></div>
@@ -259,11 +319,15 @@ Cisco Secure Firewall. It is a separate product from PatchBot and only shares th
 attack console's first request from it becomes a <code>connection_dropped</code> event and the attacker
 retries from another address. Every rule change and dropped connection is a
 <code>pseudoco:patchbot:firewall</code> event (macro <code>patchbot_firewall</code>). The estate reset clears the blocks.</p>
-<p>Asset fields are PatchBot's, with the same values: <code>base_url</code> (the connector adds
-<code>/api/perimeter</code>), <code>access_key</code>, <code>automation_token</code> (the box's <code>PATCHBOT_AUTOMATION_TOKEN</code>, sent
-as <code>X-Perimeter-Automation-Token</code>) and <code>verify_ssl</code>. <strong>It is not a simulator</strong>: block ip changes
+<p>Asset fields are PatchBot's: <code>base_url</code> (the connector adds <code>/api/perimeter</code>), <code>access_key</code>,
+<code>automation_token</code> and <code>verify_ssl</code>. <code>automation_token</code> is sent as <code>X-Perimeter-Automation-Token</code>.
+Since PseudoCo Assistant 4.27.0 the firewall has its own token, <code>PERIMETER_AUTOMATION_TOKEN</code>. While
+it is unset the routes take <code>PATCHBOT_AUTOMATION_TOKEN</code>, so an existing asset keeps working. Once
+it is set, the PatchBot token no longer opens the firewall: put the new value in this asset's
+<code>automation_token</code>. No connector change is needed, since the asset already has its own field. <strong>It is not a simulator</strong>: block ip changes
 the box's perimeter and results carry <code>"simulated": false</code>. <code>ip</code> must be a single address (no
-network, no host name); a <code>$</code> token, a bad ID and a redirect are refused as in PatchBot.</p>
+network, no host name), and a <code>$</code> token in it and a redirect are refused as in PatchBot. The audit
+fields are cleaned, never refused, as in PatchBot 1.1.1.</p>
 <h2 id="install-it">Install it</h2>
 <p><code>tools/postdeploy.py</code> installs both over the SOAR REST API, creates the <code>patchbot</code> and
 <code>perimeter_firewall</code> assets from <code>$PATCHBOT_ACCESS_KEY</code> and <code>$PATCHBOT_AUTOMATION_TOKEN</code>, and puts
@@ -278,9 +342,10 @@ python3 -I -m unittest discover -s tools/tests -p &quot;test_*connector.py&quot;
 127.0.0.1. The fake checks both auth layers and answers every status the API documents (401, 403,
 404, 409, 422, 503 and a redirect), for apply change too: 409 with the change's status for each
 reason there is nothing to apply, <code>already_fixed</code> rows with a null <code>run_id</code> on a second run, and a
-steered call. The SOAR runtime is the offline <code>phantom</code> shim in <code>tools/tests/phantom_shim</code>. apply
-change follows the route as PatchBot built it (the fake answers with PatchBot's own texts), and it
-has not run against a box yet.</p>
+steered call. It answers with PatchBot's own texts and <code>/health</code> types, and also with a tunnel's
+HTML pages (a 503, a Cloudflare 524, a sign-in page). A raw socket on 127.0.0.1 that accepts and
+never answers, or drops the connection, tests the timeouts with shortened values. The SOAR runtime
+is the offline <code>phantom</code> shim in <code>tools/tests/phantom_shim</code>.</p>
 </main>
 </body>
 </html>

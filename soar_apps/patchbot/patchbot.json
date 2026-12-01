@@ -10,8 +10,8 @@
     "package_name": "phantom_patchbot",
     "main_module": "patchbot_connector.py",
     "license": "Copyright (c) 2026 Splunk Inc. Licensed under the Apache License 2.0.",
-    "app_version": "1.1.0",
-    "utctime_updated": "2026-11-30T18:15:00.000000Z",
+    "app_version": "1.1.1",
+    "utctime_updated": "2026-11-30T22:00:00.000000Z",
     "python_version": "3.9, 3.13",
     "min_phantom_version": "6.3.0",
     "fips_compliant": false,
@@ -60,7 +60,7 @@
             "action": "patch servers",
             "identifier": "patch_servers",
             "description": "Patch a CVE on its affected servers as the named operator: the standard change for the non-production servers is applied automatically and verified at once, and the normal change for the production servers waits for approval on PatchBot's Change Board (apply change then patches under it). A deny by the Agent Observability Controls is an outcome, counted in the summary",
-            "verbose": "PatchBot first checks its own MCP servers have a clean Cisco AI Defense MCP Scanner verdict (a stale scan is rescanned). A server passes when SAFE or COMPENSATED (every finding is on a tool a deny Control refuses for every role); an unsafe toolchain refuses the job with HTTP 409. It then reads the ES investigation through the Splunk MCP Server when one is named, then opens the changes. The summary counts patched, awaiting approval, denied, failed and already fixed servers.",
+            "verbose": "PatchBot first checks its own MCP servers have a clean Cisco AI Defense MCP Scanner verdict (a stale scan is rescanned). A server passes when SAFE or COMPENSATED (every finding is on a tool a deny Control refuses for every role); an unsafe toolchain refuses the job with HTTP 409. It then reads the ES investigation through the Splunk MCP Server when one is named, then opens the changes. The summary counts patched, awaiting approval, awaiting apply change (the normal change is approved and waits for apply change), denied, failed and already fixed servers, and the changes whose window expired before they were applied. When the CVE is open on no server of the estate (PatchBot answers 404, or 200 on newer builds) the action succeeds with every count 0: \"Nothing to patch\". The toolchain block in the result is optional. The action waits up to 90 s for PatchBot, under the tunnel's limit; with no answer by then the run may still be in progress, so check the Change Board or run get change status before running it again.",
             "type": "correct",
             "read_only": false,
             "parameters": {
@@ -95,7 +95,7 @@
                     "order": 2
                 },
                 "investigation_id": {
-                    "description": "ES investigation ID (ES-00042) the run is for; PatchBot's events carry it so TA-patchbot can resolve the investigation",
+                    "description": "ES investigation ID (ES-00042) the run is for; PatchBot's events carry it so TA-patchbot can resolve the investigation. Optional, never fails the action: cleaned and cut to 128 characters; an unresolved token is left out and the message says so.",
                     "data_type": "string",
                     "required": false,
                     "contains": [
@@ -104,7 +104,7 @@
                     "order": 3
                 },
                 "finding_id": {
-                    "description": "ES finding ID the run is for",
+                    "description": "ES finding ID the run is for. Optional, never fails the action: cleaned and cut to 128 characters; an unresolved token is left out and the message says so.",
                     "data_type": "string",
                     "required": false,
                     "contains": [
@@ -113,7 +113,7 @@
                     "order": 4
                 },
                 "requested_by": {
-                    "description": "Who approved this action in ES (recorded on the changes)",
+                    "description": "Who approved this action in ES (recorded on the changes). Optional, never fails the action: cleaned and cut to 128 characters; an unresolved token is left out and the message says so.",
                     "data_type": "string",
                     "required": false,
                     "contains": [
@@ -175,6 +175,13 @@
                     "data_type": "string",
                     "column_name": "Summary",
                     "column_order": 5
+                },
+                {
+                    "data_path": "action_result.data.*.detail",
+                    "data_type": "string",
+                    "example_values": [
+                        "CVE-2021-41773 is not open on any server in this estate."
+                    ]
                 },
                 {
                     "data_path": "action_result.data.*.estate_owner",
@@ -279,18 +286,33 @@
                     ]
                 },
                 {
-                    "data_path": "action_result.data.*.changes.*.template_title",
-                    "data_type": "string"
-                },
-                {
-                    "data_path": "action_result.data.*.changes.*.template_criteria",
-                    "data_type": "string"
-                },
-                {
                     "data_path": "action_result.data.*.changes.*.servers",
                     "data_type": "string",
                     "contains": [
                         "host name"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.changes.*.reused",
+                    "data_type": "boolean",
+                    "example_values": [
+                        false,
+                        true
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.changes.*.window_start",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.changes.*.window_end",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.expired",
+                    "data_type": "string",
+                    "example_values": [
+                        "CHG-1007"
                     ]
                 },
                 {
@@ -317,9 +339,18 @@
                     "example_values": [
                         "patched",
                         "awaiting_approval",
+                        "awaiting_apply",
                         "denied",
                         "failed",
                         "already_fixed"
+                    ]
+                },
+                {
+                    "data_path": "action_result.data.*.results.*.change_status",
+                    "data_type": "string",
+                    "example_values": [
+                        "awaiting_approval",
+                        "approved"
                     ]
                 },
                 {
@@ -363,6 +394,14 @@
                 {
                     "data_path": "action_result.summary.awaiting_approval",
                     "data_type": "numeric"
+                },
+                {
+                    "data_path": "action_result.summary.awaiting_apply",
+                    "data_type": "numeric",
+                    "example_values": [
+                        0,
+                        2
+                    ]
                 },
                 {
                     "data_path": "action_result.summary.denied",
@@ -429,6 +468,14 @@
                     "data_type": "string",
                     "contains": [
                         "patchbot change id"
+                    ]
+                },
+                {
+                    "data_path": "action_result.summary.expired_changes",
+                    "data_type": "numeric",
+                    "example_values": [
+                        0,
+                        1
                     ]
                 },
                 {
@@ -581,6 +628,14 @@
                     "column_order": 4
                 },
                 {
+                    "data_path": "action_result.data.*.window_start",
+                    "data_type": "string"
+                },
+                {
+                    "data_path": "action_result.data.*.window_end",
+                    "data_type": "string"
+                },
+                {
                     "data_path": "action_result.data.*.servers",
                     "data_type": "string",
                     "contains": [
@@ -593,14 +648,6 @@
                     "example_values": [
                         "SC-APACHE-SEC"
                     ]
-                },
-                {
-                    "data_path": "action_result.data.*.template_title",
-                    "data_type": "string"
-                },
-                {
-                    "data_path": "action_result.data.*.template_criteria",
-                    "data_type": "string"
                 },
                 {
                     "data_path": "action_result.data.*.requested_by",
@@ -709,7 +756,7 @@
             "action": "apply change",
             "identifier": "apply_change",
             "description": "Patch the production servers under an approved normal change: Splunk SOAR tells PatchBot to apply it, and the Agent Observability Controls judge each call. A change that cannot be applied, such as one that is not approved yet, fails and names its status (HTTP 409)",
-            "verbose": "The Change Board's approval only records the decision; this action is what patches the production servers. Run get change status first to read the approval. PatchBot acts for the operator who opened the change through patch servers, and the result names them. The summary counts patched, denied, failed and already fixed servers; the change's status is closed once every server is patched and stays approved when a call was denied or failed. A deny by the Agent Observability Controls is an outcome, not an error: for example steer-outside-window, when the action runs after the change's 2-hour window has closed. A change that was already applied answers already_fixed for every server, with no run_id and the operator as the change recorded them (source change_record). HTTP 409 means there is nothing to apply: the change is awaiting approval, rejected, withdrawn or a draft, was not opened through patch servers, or is closed with a server that is vulnerable again (run patch servers again).",
+            "verbose": "The Change Board's approval only records the decision; this action is what patches the production servers. Run get change status first to read the approval. PatchBot acts for the operator who opened the change through patch servers, and the result names them. The summary counts patched, denied, failed and already fixed servers; the change's status is closed once every server is patched and stays approved when a call was denied or failed. A deny by the Agent Observability Controls is an outcome, not an error: for example steer-outside-window, when the action runs after the change's 2-hour window has closed. A change that was already applied answers already_fixed for every server, with no run_id and the operator as the change recorded them (source change_record). HTTP 409 means there is nothing to apply: the change is awaiting approval, rejected, withdrawn or a draft, was not opened through patch servers, or is closed with a server that is vulnerable again (run patch servers again). The action waits up to 90 s for PatchBot; with no answer by then the run may still be in progress, so run get change status before running it again.",
             "type": "correct",
             "read_only": false,
             "parameters": {
@@ -724,7 +771,7 @@
                     "order": 0
                 },
                 "investigation_id": {
-                    "description": "ES investigation ID (ES-00042) the run is for; PatchBot's events carry it",
+                    "description": "ES investigation ID (ES-00042) the run is for; PatchBot's events carry it. Optional, never fails the action: cleaned and cut to 128 characters; an unresolved token is left out and the message says so.",
                     "data_type": "string",
                     "required": false,
                     "contains": [
@@ -733,7 +780,7 @@
                     "order": 1
                 },
                 "finding_id": {
-                    "description": "ES finding ID the run is for",
+                    "description": "ES finding ID the run is for. Optional, never fails the action: cleaned and cut to 128 characters; an unresolved token is left out and the message says so.",
                     "data_type": "string",
                     "required": false,
                     "contains": [
@@ -742,7 +789,7 @@
                     "order": 2
                 },
                 "requested_by": {
-                    "description": "Who approved this action in ES; PatchBot's events carry it",
+                    "description": "Who approved this action in ES; PatchBot's events carry it. Optional, never fails the action: cleaned and cut to 128 characters; an unresolved token is left out and the message says so.",
                     "data_type": "string",
                     "required": false,
                     "contains": [
@@ -784,7 +831,8 @@
                         "awaiting_approval",
                         "rejected",
                         "withdrawn",
-                        "draft"
+                        "draft",
+                        "expired"
                     ]
                 },
                 {

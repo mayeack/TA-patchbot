@@ -38,12 +38,33 @@ servers:
     POST /servicesNS/nobody/missioncontrol/public/v2/investigations/<id>/notes
          {"title": "PatchBot: progress", "content": "PatchBot progress on ..."}
 
+Only PatchBot's own investigations are written to (2.0.17). The record's
+investigation type (investigation_type or incident_type) must be
+exploited_vulnerability and, when the record names the rules of its findings
+(consolidated_findings.search_name, or search_name on a finding), one of them
+must be PatchBot's exploitation detection. Either field present and naming
+something else gives the status "not_ours" and nothing is written. Neither
+field present: the row goes ahead and resolve_check reads "type_unknown", with
+the record's field names (never values) in resolve_detail and the log, so a
+dry run on the live stack shows which field to check.
+
 Idempotent, and it never overrides an analyst:
-  - already in an end status (Resolved, Closed): nothing is changed; PatchBot's
-    note is added if it is missing (a previous run resolved it and then failed
-    to write the note); a progress row adds nothing;
-  - not in an end status but PatchBot's note is there: an analyst reopened it
-    after PatchBot resolved it, so it is left alone (status "reopened");
+  - already in an end status (Resolved, Closed): nothing is changed. When
+    PatchBot's note is missing, a neutral verified-fix note is added, without
+    "Resolved by" (an analyst may have closed it, as a false positive say;
+    2.0.17); a progress row adds nothing;
+  - "done" is the Status field, not the note (2.0.17): after the update the
+    record is read again, and the note is written only once its status reads
+    an end status (the note then says so). An update ES accepted but whose
+    status did not take writes no note, so the next run tries again;
+  - not in an end status but PatchBot's note is there: the status changed
+    after the note, so an analyst reopened it and it is left alone ("reopened").
+    A note from 2.0.16 or earlier does not say it saw the end status: the
+    record's status or update time is compared with the note's time instead,
+    and a record not changed since the note is resolved again (no second
+    note); with no times to compare it is left alone;
+  - notes that cannot be read stop the row ("failed") unless the record is
+    already in an end status (2.0.17); notes are read page by page;
   - a progress row whose progress note (same verified servers) is already
     there adds nothing (status "progress_unchanged");
   - otherwise: resolve, then add the note (or, for a progress row, add the
@@ -79,6 +100,9 @@ INVESTIGATION_TYPE = 'exploited_vulnerability'
 
 NOTE_TITLE = 'PatchBot: verified fix'
 NOTE_MARKER = 'PatchBot verified the fix for'
+# 2.0.17: a verified-fix note is written only once the record's status reads an end status, and says so with
+# this phrase. Such a note on a record that is open again means the status changed after the note: a reopen.
+CONFIRMED_MARKER = 'when this note was written'
 # The progress note (2.0.8). Its title and its first words differ from the
 # verified-fix note's, so is_patchbot_note() never takes it for that note and
 # a progress note never reads as "an analyst reopened it".
@@ -92,6 +116,19 @@ DEFAULT_DISPOSITION = 'True Positive - Suspicious Activity'
 # a stack with renumbered statuses still reads right.
 END_STATUS_LABELS = ('resolved', 'closed')
 END_STATUS_KEYS = ('4', '5', 'investigation:4', 'investigation:5')
+
+# Which investigations are PatchBot's (2.0.17). The field names are not verified on a live stack, so a missing
+# field never refuses a row (resolve_check = type_unknown); only a field that is there and names something
+# else does (resolve_status = not_ours).
+TYPE_KEYS = ('investigation_type', 'incident_type')
+DETECTION_KEY = 'patchbot - active exploitation of known vulnerability'
+# Times on a record and on a note, for a note written before 2.0.17 (see reopen_verdict).
+RECORD_TIME_KEYS = ('status_update_time', 'status_updated_time', 'status_modified_time', 'status_time',
+                    'update_time', 'updated_time', 'modified_time', 'last_modified')
+NOTE_TIME_KEYS = ('create_time', 'created_time', 'creation_time', 'time', 'timestamp', 'update_time')
+REOPEN_MARGIN = 60         # seconds: writing the note itself may touch the record's update time
+NOTES_PAGE = 100           # notes read per request
+NOTES_MAX_PAGES = 20
 
 # IDs, host names, CVE and change IDs. An unresolved ES token ($user$, %24...),
 # whitespace or anything longer than 200 characters never matches.
@@ -169,9 +206,12 @@ def _listed(values):
     return ', '.join(shown) + (' and {} more'.format(more) if more > 0 else '')
 
 
-def note_content(row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION, inherited=True):
+def note_content(row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION, inherited=True, read_status=None,
+                 resolved_by=True):
     """The note PatchBot leaves on the investigation: counts, names and IDs only. ``inherited`` says
-    whether Mission Control took inherit_fields (ES 8.5) so the findings follow the status."""
+    whether Mission Control took inherit_fields (ES 8.5) so the findings follow the status. ``read_status``
+    is the status the record read when the note was written (2.0.17). ``resolved_by`` False is the neutral
+    note for an investigation that was already in an end status: PatchBot changed nothing on it."""
     cve = first(row.get('cve')) or 'the CVE'
     estate = first(row.get('estate_owner')) or 'its'
     servers = clean(row.get('servers'))
@@ -184,14 +224,20 @@ def note_content(row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION, in
         parts.append('Changes: {}.'.format(_listed(changes)))
     when = _when(first(row.get('verified_at')))
     if when:
-        parts.append('Last verification {} (verify_patch with check_cve_gone = confident, newer than '
+        parts.append('Last verification {} (a confident verify_patch or patch_installed, newer than '
                      "each server's last open scanner report).".format(when))
-    if inherited:
+    read = first(read_status) if read_status else None
+    if not resolved_by:
+        parts.append('The investigation was already {} and PatchBot changed nothing on it; its status read {} {}.'
+                     .format(read or 'closed', read or 'closed', CONFIRMED_MARKER))
+    elif inherited:
         parts.append('Resolved by {} ("{}") with status {} and disposition {}; the investigation\'s '
                      'findings follow it (inherit_fields).'.format(APP_NAME, RESOLVE_SEARCH, status, disposition))
     else:
         parts.append('Resolved by {} ("{}") with status {} and disposition {}.'.format(
             APP_NAME, RESOLVE_SEARCH, status, disposition))
+    if resolved_by and read:
+        parts.append('Its status read {} {}.'.format(read, CONFIRMED_MARKER))
     return ' '.join(parts)[:NOTE_LIMIT]
 
 
@@ -317,10 +363,32 @@ def is_end_status(record):
     return any(label in END_STATUS_LABELS or label in END_STATUS_KEYS for label in labels)
 
 
+def _note_id(note):
+    if not isinstance(note, dict):
+        return None
+    for key in ('id', 'note_id', '_key', 'guid'):
+        if note.get(key) not in (None, ''):
+            return str(note.get(key))
+    return json.dumps(note, sort_keys=True)
+
+
 def get_notes(transport, ident):
-    """(http status, [note, ...])."""
-    code, text = transport.call('GET', INVESTIGATIONS + '/' + quote_id(ident) + '/notes')
-    return code, as_list(parse_json(text)) if code == 200 else []
+    """(http status, [note, ...]), every page (2.0.17: PatchBot's note may be past the first page). A page
+    shorter than NOTES_PAGE ends the list; a page with nothing new (a server that ignores offset) ends it too."""
+    path = INVESTIGATIONS + '/' + quote_id(ident) + '/notes'
+    notes, seen = [], set()
+    for page in range(NOTES_MAX_PAGES):
+        code, text = transport.call('GET', path, query={'limit': NOTES_PAGE, 'offset': page * NOTES_PAGE})
+        if code != 200:
+            return code, []
+        rows = as_list(parse_json(text))
+        fresh = [n for n in rows if _note_id(n) not in seen]
+        for note in fresh:
+            seen.add(_note_id(note))
+        notes.extend(fresh)
+        if len(rows) < NOTES_PAGE or not fresh:
+            break
+    return 200, notes
 
 
 def is_patchbot_note(note):
@@ -338,6 +406,106 @@ def has_progress_note(notes, key):
     """PatchBot's progress note for this set of verified servers is there (ES 8.5 keeps the title, ES 8.8
     folds it into the content; either way the content holds the key)."""
     return any(isinstance(n, dict) and key in str(n.get('content') or '') for n in notes)
+
+
+def is_confirmed_note(note):
+    """A verified-fix note written by 2.0.17 or later, once the record's status read an end status."""
+    return is_patchbot_note(note) and CONFIRMED_MARKER in str(note.get('content') or '')
+
+
+def _epoch(value):
+    """Epoch seconds from an epoch number or string, or an ISO 8601 time; None when it is neither."""
+    if value in (None, '') or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        pass
+    text = str(value).strip().replace('Z', '+00:00')
+    try:
+        import datetime
+        parsed = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.timestamp()
+
+
+def _first_time(record, keys):
+    if not isinstance(record, dict):
+        return None
+    for key in keys:
+        when = _epoch(record.get(key))
+        if when is not None:
+            return when
+    return None
+
+
+def reopen_verdict(record, notes):
+    """For a record not in an end status that carries PatchBot's verified-fix note: "reopened" (the status
+    changed after the note: leave it alone), "retry" (nothing changed since the note: the status update did
+    not take, so send it again) or "unknown" (no times to compare: leave it alone).
+
+    A 2.0.17 note is written only once the status read an end status, so on an open record it always means
+    "reopened". An older note is compared by time: the record's status or update time against the newest
+    PatchBot note's time, with REOPEN_MARGIN seconds for the note's own write."""
+    ours = [n for n in notes if is_patchbot_note(n)]
+    if any(is_confirmed_note(n) for n in ours):
+        return 'reopened'
+    note_times = [t for t in (_first_time(n, NOTE_TIME_KEYS) for n in ours) if t is not None]
+    changed = _first_time(record, RECORD_TIME_KEYS)
+    if not note_times or changed is None:
+        return 'unknown'
+    return 'reopened' if changed > max(note_times) + REOPEN_MARGIN else 'retry'
+
+
+def _names(value):
+    if isinstance(value, (list, tuple)):
+        return [str(v) for v in value if v not in (None, '')]
+    return [str(value)] if value not in (None, '') else []
+
+
+def _type_name(value):
+    return '_'.join(str(value).strip().lower().replace('-', ' ').split())
+
+
+def _is_rule_name(value):
+    """A value that names a rule (letters and a space), not an ID or a placeholder."""
+    return any(c.isalpha() for c in value) and ' ' in value.strip()
+
+
+def ownership(record, kind):
+    """(check, detail) before any write (2.0.17): "ours" when the record's investigation type or the rule of
+    one of its findings says PatchBot; "not_ours" when a type is there and is not exploited_vulnerability, or
+    rule names are there and none is PatchBot's exploitation detection; "type_unknown" when the record has
+    neither, which goes ahead (the field names are not verified on a live stack). Field names only, never
+    values, go in the detail of type_unknown."""
+    if not isinstance(record, dict):
+        return 'type_unknown', 'the record is not an object'
+    types = []
+    for key in TYPE_KEYS:
+        types += [(key, v) for v in _names(record.get(key))]
+    merged = record.get('consolidated_findings') if isinstance(record.get('consolidated_findings'), dict) else {}
+    rules = [('consolidated_findings.search_name', v) for v in _names(merged.get('search_name'))]
+    if kind == 'finding':
+        rules += [('search_name', v) for v in _names(record.get('search_name'))]
+    rules = [(k, v) for k, v in rules if _is_rule_name(v)]
+    for key, value in types:
+        if _type_name(value) != INVESTIGATION_TYPE:
+            return 'not_ours', 'its {} is {}, not {}'.format(key, _short(value), INVESTIGATION_TYPE)
+    if rules and not any(DETECTION_KEY in v.lower() for _, v in rules):
+        return 'not_ours', 'none of its findings comes from "{}" ({}: {})'.format(
+            DETECTION, rules[0][0], _short(rules[0][1]))
+    if types or rules:
+        return 'ours', 'its {} names PatchBot'.format((types or rules)[0][0])
+    fields = ', '.join(sorted(str(k) for k in record))[:300]
+    return 'type_unknown', 'no {} or finding rule name on the record (fields: {})'.format(
+        ' or '.join(TYPE_KEYS), fields)
+
+
+def _short(value):
+    return ' '.join(str(value).split())[:80]
 
 
 def included_finding_ids(record):
@@ -450,66 +618,110 @@ def progress_row(transport, row, kind, ident, record, notes_code, notes, dry_run
     return out
 
 
-def resolve_row(transport, row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION, dry_run=False):
-    """Resolve one search row, or note its progress when only some servers are verified. Returns the
-    fields the command adds to it: resolve_status (resolved, already_resolved, reopened, progress_noted,
-    progress_unchanged, dry_run, not_found, no_target, failed), resolve_detail, resolve_target,
-    resolve_http."""
-    kind, ident = target_of(row)
-    if not ident:
-        return {'resolve_status': 'no_target', 'resolve_target': '', 'resolve_http': '',
-                'resolve_detail': 'the row names no usable investigation_id or es_finding_id'}
-    out = {'resolve_target': ident, 'resolve_http': ''}
-    code, record = get_record(transport, kind, ident)
-    if record is None:
-        out.update(resolve_status='not_found' if code in (200, 404) else 'failed', resolve_http=str(code),
-                   resolve_detail='ES has no {} {} (HTTP {})'.format(kind, ident, code))
-        return out
-    notes_code, notes = get_notes(transport, ident)
-    if is_partial(row):
-        return progress_row(transport, row, kind, ident, record, notes_code, notes, dry_run=dry_run)
-    ours = any(is_patchbot_note(n) for n in notes)
-    content = note_content(row, status, disposition)
-    if is_end_status(record):
-        out['resolve_status'] = 'already_resolved'
-        if ours or notes_code != 200:
-            out['resolve_detail'] = '{} {} is already {}'.format(kind, ident, status_text(record))
-            return out
-        if dry_run:
-            out['resolve_detail'] = 'dry run: {} is already {}; would add the note'.format(ident, status_text(record))
-            return out
-        code, text = add_note(transport, ident, content)
-        out['resolve_http'] = str(code)
-        out['resolve_detail'] = '{} {} is already {}; {}'.format(
-            kind, ident, status_text(record),
-            'added the missing note' if code in (200, 201) else 'note failed: ' + _error_detail(code, text))
-        return out
-    if ours:
-        out.update(resolve_status='reopened', resolve_detail=(
-            '{} {} carries PatchBot\'s note but is {}: an analyst reopened it after PatchBot resolved it, '
-            'so it is left alone'.format(kind, ident, status_text(record) or 'open')))
-        return out
-    if dry_run:
-        out.update(resolve_status='dry_run', resolve_detail='would set {} {} to {} ({}) and add the note'.format(
-            kind, ident, status, disposition))
-        return out
+def _resolve_and_note(transport, row, kind, ident, record, out, status, disposition, note_exists=False):
+    """Send the status update, read the record back, and only when its status reads an end status set the
+    included findings (ES 8.8) and add the note (2.0.17: "done" is the Status field, never the note)."""
     code, text, inherited = set_resolved(transport, ident, status, disposition)
     out['resolve_http'] = str(code)
     if code not in (200, 201, 202):
         out.update(resolve_status='failed', resolve_detail='resolve refused: ' + _error_detail(code, text))
         return out
+    read_code, after = get_record(transport, kind, ident)
+    if not is_end_status(after):
+        out.update(resolve_status='failed', resolve_detail=(
+            'ES accepted the update (HTTP {}) but {} {} still reads {}; no note, the next run tries again'.format(
+                code, kind, ident, status_text(after) or 'unreadable (HTTP {})'.format(read_code))))
+        return out
     findings_detail = '; findings follow it'
     if not inherited:
-        content = note_content(row, status, disposition, inherited=False)
         updated, failures = resolve_findings(transport, record, status, disposition)
         findings_detail = '; {} included finding(s) set to {}'.format(updated, status)
         if failures:
             findings_detail += '; finding update failed: ' + failures[0]
-    note_code, note_text = add_note(transport, ident, content)
     detail = '{} {} set to {} ({}){}'.format(kind, ident, status, disposition, findings_detail)
-    if note_code not in (200, 201):
-        detail += '; note failed ({}), the next run adds it'.format(_error_detail(note_code, note_text))
+    if note_exists:
+        detail += "; its status had not taken after PatchBot's earlier note, so it was sent again (no second note)"
     else:
-        detail += '; note added'
+        content = note_content(row, status, disposition, inherited=inherited, read_status=status_text(after))
+        note_code, note_text = add_note(transport, ident, content)
+        if note_code not in (200, 201):
+            detail += '; note failed ({}), the next run adds it'.format(_error_detail(note_code, note_text))
+        else:
+            detail += '; note added'
     out.update(resolve_status='resolved', resolve_detail=detail)
+    return out
+
+
+def resolve_row(transport, row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION, dry_run=False):
+    """Resolve one search row, or note its progress when only some servers are verified. Returns the
+    fields the command adds to it: resolve_status (resolved, already_resolved, reopened, progress_noted,
+    progress_unchanged, dry_run, not_ours, not_found, no_target, failed), resolve_detail, resolve_target,
+    resolve_http and resolve_check (ours, type_unknown or not_ours: whether the record is PatchBot's)."""
+    kind, ident = target_of(row)
+    if not ident:
+        return {'resolve_status': 'no_target', 'resolve_target': '', 'resolve_http': '', 'resolve_check': '',
+                'resolve_detail': 'the row names no usable investigation_id or es_finding_id'}
+    out = {'resolve_target': ident, 'resolve_http': '', 'resolve_check': ''}
+    code, record = get_record(transport, kind, ident)
+    if record is None:
+        out.update(resolve_status='not_found' if code in (200, 404) else 'failed', resolve_http=str(code),
+                   resolve_detail='ES has no {} {} (HTTP {})'.format(kind, ident, code))
+        return out
+    check, why = ownership(record, kind)
+    out['resolve_check'] = check
+    if check == 'not_ours':
+        # 2.0.17 (TA-01): a mistyped or forged ID never resolves somebody else's investigation.
+        out.update(resolve_status='not_ours', resolve_detail='{} {} is not PatchBot\'s: {}; nothing written'.format(
+            kind, ident, why))
+        return out
+    unknown = '; type_unknown: ' + why if check == 'type_unknown' else ''
+    notes_code, notes = get_notes(transport, ident)
+    if is_partial(row):
+        result = progress_row(transport, row, kind, ident, record, notes_code, notes, dry_run=dry_run)
+        result['resolve_check'] = check
+        result['resolve_detail'] = result.get('resolve_detail', '') + unknown
+        return result
+    ours = [n for n in notes if is_patchbot_note(n)]
+    if is_end_status(record):
+        out['resolve_status'] = 'already_resolved'
+        if ours or notes_code != 200:
+            out['resolve_detail'] = '{} {} is already {}{}'.format(kind, ident, status_text(record), unknown)
+            return out
+        if dry_run:
+            out['resolve_detail'] = 'dry run: {} is already {}; would add a neutral verified-fix note{}'.format(
+                ident, status_text(record), unknown)
+            return out
+        # 2.0.17 (TA-06): it may be an analyst's close (a false positive, say): a neutral note, no "Resolved by".
+        code, text = add_note(transport, ident, note_content(row, status, disposition, read_status=status_text(record),
+                                                             resolved_by=False))
+        out['resolve_http'] = str(code)
+        out['resolve_detail'] = '{} {} is already {}; {}{}'.format(
+            kind, ident, status_text(record),
+            'added a neutral verified-fix note' if code in (200, 201) else 'note failed: ' + _error_detail(code, text),
+            unknown)
+        return out
+    if notes_code != 200:
+        # 2.0.17 (TA-07): unread notes could hold PatchBot's note on a reopened investigation: write nothing.
+        out.update(resolve_status='failed', resolve_http=str(notes_code), resolve_detail=(
+            "could not read {} {}'s notes (HTTP {}) and it is {}, so nothing was written this run{}".format(
+                kind, ident, notes_code, status_text(record) or 'open', unknown)))
+        return out
+    note_exists = False
+    if ours:
+        verdict = reopen_verdict(record, notes)
+        if verdict != 'retry':
+            out.update(resolve_status='reopened', resolve_detail=(
+                '{} {} carries PatchBot\'s note but is {}: {}, so it is left alone{}'.format(
+                    kind, ident, status_text(record) or 'open',
+                    'its status changed after the note (an analyst reopened it)' if verdict == 'reopened' else
+                    'the record has no status time to tell a reopen from a status that did not take', unknown)))
+            return out
+        note_exists = True
+    if dry_run:
+        out.update(resolve_status='dry_run', resolve_detail='would set {} {} to {} ({}){}{}'.format(
+            kind, ident, status, disposition, ' again (no second note)' if note_exists else ' and add the note',
+            unknown))
+        return out
+    _resolve_and_note(transport, row, kind, ident, record, out, status, disposition, note_exists=note_exists)
+    out['resolve_detail'] += unknown
     return out
