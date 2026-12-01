@@ -36,9 +36,13 @@ class FakeES(object):
     """investigations by display ID, findings by ID, notes per record."""
 
     def __init__(self, status='New', notes=None, exists=True, update_code=200, note_code=201, finding=False,
-                 refuse_inherit=False, es88=False):
+                 refuse_inherit=False, es88=False, extra=None, sticky=False, paged=False, notes_code=200):
         self.status, self.exists, self.update_code, self.note_code = status, exists, update_code, note_code
         self.finding = finding
+        self.extra = dict(extra or {})         # more record fields (type, times)
+        self.sticky = sticky                   # ES accepts the update but the status does not take (TA-19)
+        self.paged = paged                     # the notes route honours limit and offset
+        self.notes_code = notes_code
         self.refuse_inherit = refuse_inherit   # ES 8.8 (Mission Control 6.8): 400 MC_0215 on inherit_fields
         self.es88 = es88                       # ES 8.8 record and note shapes (live, 2026-11-20)
         self.finding_updates = []
@@ -47,13 +51,14 @@ class FakeES(object):
 
     def record(self):
         if self.finding:
-            return {'finding_id': FINDING, 'status': '1', 'status_name': self.status}
+            return dict({'finding_id': FINDING, 'status': '1', 'status_name': self.status}, **self.extra)
         rec = {'investigation_id': INV, 'investigation_guid': 'a0b1c2d3-0000-4000-8000-000000000001',
                'status': {'New': '1', 'In Progress': '2', 'Resolved': '4', 'Closed': '5'}.get(self.status, '1'),
                'status_name': self.status, 'name': 'Active exploitation of CVE-2021-41773 on web-prod-01'}
         if self.es88:
             rec.update(findings={'incident_ids': [FINDING.split('@@')[0]]}, count_findings=1,
-                       consolidated_findings={'event_id': FINDING, 'rule_id': FINDING, 'search_name': 'x'})
+                       consolidated_findings={'event_id': FINDING, 'rule_id': FINDING, 'search_name': es.DETECTION})
+        rec.update(self.extra)
         return rec
 
     def call(self, method, path, query=None, json_body=None):
@@ -64,6 +69,11 @@ class FakeES(object):
         if method == 'GET' and path == BASE + '/findings/' + urllib.parse.quote(FINDING, safe='@:'):
             return (200, json.dumps(self.record())) if self.exists and self.finding else (404, '{"message": "nope"}')
         if method == 'GET' and path.endswith('/notes'):
+            if self.notes_code != 200:
+                return self.notes_code, '{"message": "boom"}'
+            if self.paged:
+                offset, limit = int(query.get('offset', 0)), int(query.get('limit', 30))
+                return 200, json.dumps(self.notes[offset:offset + limit])
             return 200, json.dumps(self.notes)
         if method == 'POST' and path.endswith('/notes'):
             if self.note_code in (200, 201):
@@ -74,13 +84,16 @@ class FakeES(object):
             return self.note_code, json.dumps({'id': 'n1'} if self.note_code in (200, 201) else {'message': 'no'})
         if method == 'POST' and path == BASE + '/investigations/' + urllib.parse.quote(FINDING, safe='@:'):
             self.finding_updates.append(json_body)
+            if self.finding and not self.sticky:
+                self.status = json_body['status']
             return 200, json.dumps({'finding_id': FINDING})
         if method == 'POST':
             if self.refuse_inherit and (query or {}).get('inherit_fields'):
                 return 400, json.dumps({'code': 'MC_0215', 'request_id': 'r1', 'message':
                                         'The following fields are not allowed to be updated: inherit_fields.'})
             if self.update_code == 200:
-                self.status = json_body['status']
+                if not self.sticky:
+                    self.status = json_body['status']
                 return 200, json.dumps({'investigation_guid': 'a0b1'})
             return self.update_code, json.dumps({'message': 'Failed to update status because the transition is not allowed.'})
         return 405, '{}'
@@ -171,7 +184,7 @@ class ResolveRowTests(unittest.TestCase):
         out = es.resolve_row(fake, row())
         self.assertEqual(out['resolve_status'], 'already_resolved')
         self.assertEqual([c[1] for c in fake.writes()], [BASE + '/investigations/' + INV + '/notes'])
-        self.assertIn('added the missing note', out['resolve_detail'])
+        self.assertIn('added a neutral verified-fix note', out['resolve_detail'])
 
     def test_reopened_by_an_analyst_is_left_alone(self):
         fake = FakeES(status='In Progress', notes=[{'title': 'something else', 'content': es.NOTE_MARKER + ' it'}])
@@ -200,7 +213,7 @@ class ResolveRowTests(unittest.TestCase):
         fake.note_code = 201
         again = es.resolve_row(fake, row())
         self.assertEqual(again['resolve_status'], 'already_resolved')
-        self.assertIn('added the missing note', again['resolve_detail'])
+        self.assertIn('added a neutral verified-fix note', again['resolve_detail'])
 
     def test_dry_run_writes_nothing(self):
         fake = FakeES()
@@ -354,6 +367,144 @@ class ProgressTests(unittest.TestCase):
             self.assertNotIn(junk, content)
 
 
+class ReviewFixTests(unittest.TestCase):
+    """2.0.17, decision D-05 A of the end-to-end review: only PatchBot's investigations are written to (TA-01),
+    "done" is the Status field (TA-19), unread notes stop a row (TA-07), notes are read page by page and an
+    analyst's close gets a neutral note (TA-06), and every ES call has a timeout (TA-04)."""
+
+    def test_an_investigation_of_another_type_is_not_ours(self):
+        for status, step in (('New', row()), ('New', progress()), ('Closed', row())):
+            fake = FakeES(status=status, extra={'investigation_type': 'phishing', 'name': 'Suspicious email'})
+            out = es.resolve_row(fake, step)
+            self.assertEqual((out['resolve_status'], out['resolve_check']), ('not_ours', 'not_ours'), out)
+            self.assertIn('phishing', out['resolve_detail'])
+            self.assertEqual(fake.writes(), [], 'nothing is written to somebody else\'s investigation')
+            self.assertFalse([c for c in fake.calls if c[1].endswith('/notes')], 'not even its notes are read')
+
+    def test_findings_from_another_rule_are_not_ours(self):
+        fake = FakeES(extra={'consolidated_findings': {'event_id': FINDING,
+                                                       'search_name': 'Threat - Suspicious Email - Rule'}})
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'not_ours', out)
+        self.assertEqual(fake.writes(), [])
+        fake = FakeES(finding=True, extra={'search_name': 'Access - Brute Force - Rule'})
+        self.assertEqual(es.resolve_row(fake, row(investigation_id=''))['resolve_status'], 'not_ours')
+
+    def test_patchbots_type_or_rule_is_ours(self):
+        for extra in ({'investigation_type': 'exploited_vulnerability'}, {'incident_type': 'Exploited Vulnerability'},
+                      {'consolidated_findings': {'search_name': [es.DETECTION, 'Other - Rule']}},
+                      {'consolidated_findings': {'search_name': 'PatchBot - Active Exploitation of Known Vulnerability'}}):
+            fake = FakeES(extra=extra)
+            out = es.resolve_row(fake, row())
+            self.assertEqual((out['resolve_status'], out['resolve_check']), ('resolved', 'ours'), (extra, out))
+        # a type that is PatchBot's does not excuse findings from another rule
+        fake = FakeES(extra={'investigation_type': 'exploited_vulnerability',
+                             'consolidated_findings': {'search_name': 'Threat - Suspicious Email - Rule'}})
+        self.assertEqual(es.resolve_row(fake, row())['resolve_status'], 'not_ours')
+
+    def test_no_type_field_goes_ahead_as_type_unknown(self):
+        """The live record's field names are not verified: a guard that failed closed on a guessed field would stop
+        Lab 6 for the room. A record with neither field resolves, and says type_unknown with its field names."""
+        fake = FakeES(extra={'consolidated_findings': {'event_id': FINDING, 'search_name': 'x'}})
+        out = es.resolve_row(fake, row())
+        self.assertEqual((out['resolve_status'], out['resolve_check']), ('resolved', 'type_unknown'), out)
+        self.assertIn('fields: consolidated_findings, investigation_guid, investigation_id, name, status',
+                      out['resolve_detail'])
+        self.assertNotIn('Active exploitation of CVE', out['resolve_detail'], 'field names only, never values')
+        dry = es.resolve_row(FakeES(), row(), dry_run=True)
+        self.assertEqual((dry['resolve_status'], dry['resolve_check']), ('dry_run', 'type_unknown'))
+        self.assertIn('type_unknown', dry['resolve_detail'])
+
+    def test_unread_notes_stop_an_open_investigation(self):
+        fake = FakeES(status='In Progress', notes_code=500)
+        out = es.resolve_row(fake, row())
+        self.assertEqual((out['resolve_status'], out['resolve_http']), ('failed', '500'), out)
+        self.assertEqual(fake.writes(), [], 'it may carry PatchBot\'s note (a reopen): nothing is written')
+        fake = FakeES(status='Resolved', notes_code=500)
+        self.assertEqual(es.resolve_row(fake, row())['resolve_status'], 'already_resolved')
+        self.assertEqual(fake.writes(), [])
+
+    def test_notes_are_read_page_by_page(self):
+        many = [{'id': 'n%d' % i, 'title': '', 'content': 'analyst note %d' % i} for i in range(150)]
+        fake = FakeES(status='Resolved', paged=True,
+                      notes=many + [{'id': 'pb', 'title': '', 'content': es.NOTE_TITLE + '\n' + es.NOTE_MARKER + ' x'}])
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'already_resolved')
+        self.assertEqual(fake.writes(), [], 'PatchBot\'s note is on page 2: no second note')
+        pages = [c[2] for c in fake.calls if c[0] == 'GET' and c[1].endswith('/notes')]
+        self.assertEqual(pages, [{'limit': 100, 'offset': 0}, {'limit': 100, 'offset': 100}])
+        # a server that ignores offset answers the same page again: the read stops instead of looping
+        fake = FakeES(status='Resolved', notes=[dict(n) for n in many[:100]])
+        es.resolve_row(fake, row())
+        self.assertEqual(len([c for c in fake.calls if c[0] == 'GET' and c[1].endswith('/notes')]), 2)
+
+    def test_an_analysts_close_gets_a_neutral_note(self):
+        fake = FakeES(status='Closed', extra={'disposition': 'False Positive - Incorrect Analytic Logic'})
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'already_resolved')
+        (note,) = fake.writes()
+        content = note[3]['content']
+        self.assertTrue(content.startswith(es.NOTE_MARKER + ' CVE-2021-41773'), content)
+        self.assertNotIn('Resolved by', content)
+        self.assertNotIn('True Positive', content)
+        self.assertIn('already Closed and PatchBot changed nothing on it', content)
+        self.assertTrue(es.is_confirmed_note(note[3]))
+
+    def test_done_is_the_status_field_not_the_note(self):
+        """TA-19: ES accepts the update but the status does not take. No note is written, so the next run tries
+        again; once the status reads Resolved the note is written, and it says so."""
+        fake = FakeES(sticky=True)
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'failed', out)
+        self.assertIn('still reads New', out['resolve_detail'])
+        self.assertFalse([w for w in fake.writes() if w[1].endswith('/notes')], 'no note while the status reads New')
+        fake.sticky = False
+        again = es.resolve_row(fake, row())
+        self.assertEqual(again['resolve_status'], 'resolved', again)
+        note = [w for w in fake.writes() if w[1].endswith('/notes')]
+        self.assertEqual(len(note), 1)
+        self.assertIn('Its status read Resolved ' + es.CONFIRMED_MARKER, note[0][3]['content'])
+
+    def test_a_note_from_2_0_17_on_an_open_record_is_a_reopen(self):
+        fake = FakeES()
+        es.resolve_row(fake, row())
+        fake.status = 'In Progress'      # an analyst reopens it
+        writes = len(fake.writes())
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'reopened', out)
+        self.assertIn('changed after the note', out['resolve_detail'])
+        self.assertEqual(len(fake.writes()), writes)
+
+    def test_an_older_note_is_judged_by_the_records_time(self):
+        """A note from 2.0.16 or earlier does not say it saw the end status. The record's update time against the
+        note's time decides: unchanged since the note is a status that did not take (sent again, no second
+        note); changed later is a reopen; no times at all is left alone."""
+        old_note = {'title': es.NOTE_TITLE, 'content': es.NOTE_MARKER + ' CVE-2021-41773 ...',
+                    'create_time': '2026-11-30T10:00:00Z'}
+        fake = FakeES(notes=[dict(old_note)], extra={'update_time': '2026-11-30T10:00:20Z'})
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'resolved', out)
+        self.assertIn('no second note', out['resolve_detail'])
+        self.assertEqual([w[1] for w in fake.writes()], [BASE + '/investigations/' + INV])
+        fake = FakeES(status='In Progress', notes=[dict(old_note)], extra={'update_time': 1796032800 + 3600})
+        self.assertEqual(es.resolve_row(fake, row())['resolve_status'], 'reopened')
+        self.assertEqual(fake.writes(), [])
+        fake = FakeES(status='In Progress', notes=[{'title': es.NOTE_TITLE, 'content': es.NOTE_MARKER + ' it'}])
+        out = es.resolve_row(fake, row())
+        self.assertEqual(out['resolve_status'], 'reopened')
+        self.assertIn('no status time', out['resolve_detail'])
+        self.assertEqual(fake.writes(), [])
+
+    def test_times_and_names(self):
+        self.assertEqual(es._epoch('1796032800'), 1796032800.0)
+        self.assertEqual(es._epoch('2026-11-30T10:00:00Z'), es._epoch('2026-11-30T10:00:00+00:00'))
+        self.assertIsNone(es._epoch('soon'))
+        self.assertEqual(es._type_name(' Exploited-Vulnerability '), 'exploited_vulnerability')
+        self.assertFalse(es._is_rule_name('x'))
+        self.assertFalse(es._is_rule_name('0f1e2d3c-1111-4222-8333-944455556666'))
+        self.assertTrue(es._is_rule_name(es.DETECTION))
+
+
 class CommandTests(unittest.TestCase):
     """bin/patchbotresolve.py with the vendored splunklib (python3 -I safe)."""
 
@@ -405,6 +556,22 @@ class CommandTests(unittest.TestCase):
             out = list(command.stream([row(), row(investigation_id='ES-00043')]))
         self.assertEqual([r['resolve_status'] for r in out], ['resolved', 'skipped_limit'])
         self.assertEqual(out[0]['resolve_target'], INV)
+
+    def test_every_es_call_has_a_timeout(self):
+        transport = self.mod.SplunklibTransport('https://127.0.0.1:8089', 'session-key')
+        handler = transport.context.http.handler
+        cells = dict(zip(handler.__code__.co_freevars, (c.cell_contents for c in handler.__closure__)))
+        self.assertEqual(self.mod.REQUEST_TIMEOUT, 30)
+        connect = cells['connect']
+        timeout = dict(zip(connect.__code__.co_freevars, (c.cell_contents for c in connect.__closure__)))['timeout']
+        self.assertEqual(timeout, 30)
+
+    def test_log_line_carries_status_check_and_a_one_line_detail(self):
+        line = self.mod.log_line({'resolve_status': 'not_ours', 'resolve_target': 'ES-00007', 'resolve_http': '',
+                                  'resolve_check': 'not_ours', 'resolve_detail': 'its investigation_type is "phishing"\nx'},
+                                 False)
+        self.assertEqual(line, 'patchbotresolve status=not_ours target=ES-00007 http=- check=not_ours dry_run=False '
+                               'detail="its investigation_type is \'phishing\' x"')
 
     def test_prepare_rejects_odd_labels(self):
         command = self.mod.PatchbotResolveCommand()

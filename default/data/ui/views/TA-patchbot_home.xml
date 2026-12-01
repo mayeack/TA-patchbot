@@ -85,9 +85,9 @@
         },
         "ds_score_3": {
             "type": "ds.search",
-            "name": "Tool calls denied by policy",
+            "name": "Hosts with an open CVE",
             "options": {
-                "query": "`patchbot_tool` event_type=\"tool_call\" decision=\"deny\" | stats count as v",
+                "query": "(`patchbot_vuln` event_type=\"vulnerability_report\") OR (`patchbot_tool` event_type=\"tool_call\" tool_name=\"verify_patch\" check_cve_gone=\"confident\") OR (`patchbot_patch` event_type=\"patch_installed\" check_cve_gone=\"confident\")\n| eval cve=upper(coalesce(cve, signature_id)), report_time=if(sourcetype==\"pseudoco:patchbot:vuln\", _time, null()), r_status=if(isnotnull(report_time), lower(status), null()), fix_time=if(sourcetype==\"pseudoco:patchbot:patch\" OR (sourcetype==\"pseudoco:patchbot:tool\" AND in(decision, \"allow\", \"observe\", \"error\")), _time, null())\n| stats max(report_time) as last_report, latest(r_status) as status, max(fix_time) as last_fix by estate_owner, dest, cve\n| where status==\"open\" AND (isnull(last_fix) OR last_fix<last_report)\n| eval host_key=estate_owner.\":\".dest\n| stats dc(host_key) as v",
                 "queryParameters": {
                     "earliest": "-24h",
                     "latest": "now"
@@ -107,9 +107,9 @@
         },
         "ds_score_5": {
             "type": "ds.search",
-            "name": "PatchBot sessions",
+            "name": "Changes awaiting approval",
             "options": {
-                "query": "`patchbot_session` event_type=\"session_started\" | stats count as v",
+                "query": "`patchbot_change`\n| stats latest(status) as status by change_id\n| where lower(status)==\"awaiting_approval\"\n| stats count as v",
                 "queryParameters": {
                     "earliest": "-24h",
                     "latest": "now"
@@ -123,7 +123,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "# Agentic Patch Ops\n\nWhat PatchBot, PseudoCo's patching agent, sends to Splunk: findings, changes, patches and every tool call with its policy verdict."
+                "markdown": "# Agentic Patch Ops\n\nWhat PatchBot, PseudoCo's patching agent, sends to Splunk: findings, changes, patches and every tool call with its Agent Observability Controls verdict."
             }
         },
         "viz_rect_01": {
@@ -332,12 +332,12 @@
             "options": {
                 "backgroundColor": "#31373E",
                 "majorColor": "#FFFFFF",
-                "underLabel": "last 24h",
+                "underLabel": "no confident fix since, last 24h",
                 "sparklineDisplay": "off",
                 "trendDisplay": "off",
                 "numberPrecision": 0
             },
-            "title": "Tool calls denied by policy"
+            "title": "Hosts with an open CVE"
         },
         "viz_score_4": {
             "type": "splunk.singlevalue",
@@ -362,12 +362,12 @@
             "options": {
                 "backgroundColor": "#31373E",
                 "majorColor": "#FFFFFF",
-                "underLabel": "last 24h",
+                "underLabel": "on the Change Board, last 24h",
                 "sparklineDisplay": "off",
                 "trendDisplay": "off",
                 "numberPrecision": 0
             },
-            "title": "PatchBot sessions"
+            "title": "Changes awaiting approval"
         }
     },
     "inputs": {},
@@ -376,7 +376,7 @@
         "options": {
             "width": 1440,
             "height": 950,
-            "showTitleAndDescription": true,
+            "showTitleAndDescription": false,
             "backgroundColor": "#171D21"
         },
         "structure": [

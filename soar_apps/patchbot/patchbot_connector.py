@@ -31,12 +31,27 @@ is a failure: apply change answers HTTP 409 with the change's status (awaiting
 approval, rejected, withdrawn, a draft, not opened through patch servers, or
 closed with a server that is vulnerable again) and patches nothing. Guard
 rails, all checked before any HTTP call:
-  - every ID-like parameter (cve, operator, servers, investigation_id,
-    finding_id, requested_by, change_id) must match a strict pattern, and one
-    that still holds "$" (or %24, Mission Control's URL-encoded form) is an
-    unresolved ES token and is refused;
+  - the parameters that say what to do (cve, operator, servers, change_id)
+    must match a strict pattern, and one that still holds "$" (or %24,
+    Mission Control's URL-encoded form) is an unresolved ES token and is
+    refused;
+  - the audit fields (investigation_id, finding_id, requested_by) never fail
+    an action (1.1.1): they are cleaned and cut to PatchBot's 128 characters,
+    and one that holds an unresolved token is left out, which the action's
+    message says;
   - the asset's access key and automation token are never logged or returned;
   - redirects are not followed (patchbot_api.py).
+
+1.1.1: each route has its own timeout (patchbot_api.TIMEOUTS, under the box's
+tunnel limit), and a request that went out with no answer says the run may
+still be in progress instead of "cannot reach". patch servers on an estate
+where the CVE is open nowhere succeeds with "Nothing to patch". Only a JSON
+answer from PatchBot is read as PatchBot's: a tunnel or proxy page is named as
+such, its HTML stripped. PseudoCo Assistant 4.27.0: the awaiting_apply outcome
+(an approved normal change waiting for apply change) and the expired changes
+are counted, a 503 with "retry": true (Duo unavailable) is a retry, apply
+change on an expired change says to run patch servers again, and get change
+status names the change window.
 
 Copyright 2026 Splunk Inc.
 Licensed under Apache License 2.0
@@ -48,12 +63,17 @@ import phantom.app as phantom
 from phantom.action_result import ActionResult
 from phantom.base_connector import BaseConnector
 
-from patchbot_api import PatchBotClient, PatchBotError
+from patchbot_api import PatchBotClient, PatchBotError, PatchBotNoAnswer
 from patchbot_consts import (
-    APPLY_OUTCOMES, CHANGE_RE, CVE_RE, ES_ID_RE, MSG_APPLIED, MSG_APPLY_HTTP, MSG_APPLY_ON_APPROVAL, MSG_CHANGE,
-    MSG_CONFIG, MSG_HTTP, MSG_INVALID, MSG_REDIRECT, MSG_REQUIRED, MSG_SCAN, MSG_TEST_OK, MSG_TOKEN,
-    MSG_UNEXPECTED, OUTCOMES, PASSING_VERDICTS, REASON_LIMIT, SERVER_RE, USERNAME_RE,
+    APPLY_OUTCOMES, AUDIT_LIMIT, CHANGE_RE, CVE_RE, DISABLED_RE, GAVE_UP, ID_UNSAFE_RE, MSG_APPLIED, MSG_APPLY_HTTP,
+    MSG_APPLY_EXPIRED, MSG_APPLY_ON_APPROVAL, MSG_CHANGE, MSG_CONFIG, MSG_CONTROLS_LOCAL, MSG_DROPPED, MSG_GAVE_UP,
+    MSG_HTTP, MSG_INVALID, MSG_NO_ANSWER, MSG_NO_ANSWER_NEXT, MSG_NOT_API, MSG_NOTHING_TO_PATCH, MSG_PROXY,
+    MSG_REDIRECT, MSG_REQUIRED, MSG_RETRY, MSG_SCAN, MSG_TEST_OK, MSG_TOKEN, MSG_UNEXPECTED, MSG_WINDOW,
+    NAME_UNSAFE_RE, NOT_OPEN_RE, OUTCOMES, PASSING_VERDICTS, REASON_LIMIT, SERVER_RE, USERNAME_RE,
 )
+
+AUDIT_FIELDS = ('investigation_id', 'finding_id', 'requested_by')
+READS = ('health', 'change')   # client methods that change nothing on the box
 
 
 def _truthy(value, default=True):
@@ -66,6 +86,58 @@ def _truthy(value, default=True):
 
 def _unresolved(value):
     return '$' in value or '%24' in value.upper()
+
+
+def audit_value(name, raw):
+    """(value, note) for an audit field (investigation_id, finding_id, requested_by): cleaned, never refused.
+    An ID keeps its first token and the characters the resolve step accepts; requested_by keeps a display name.
+    Both are cut to AUDIT_LIMIT. A value that holds an unresolved ES token, or nothing usable, becomes '' and the
+    note says why."""
+    text = ' '.join(str(raw or '').split())
+    if not text:
+        return '', None
+    if _unresolved(text):
+        return '', MSG_DROPPED.format(name=name, why='held an unresolved token')
+    if name == 'requested_by':
+        value = ' '.join(NAME_UNSAFE_RE.sub(' ', text).split())
+    else:
+        tokens = [t for t in re.split(r'[\s,;|]+', text) if t]
+        value = ID_UNSAFE_RE.sub('', tokens[0]) if tokens else ''
+    value = value[:AUDIT_LIMIT].strip()
+    if not value:
+        return '', MSG_DROPPED.format(name=name, why='held no usable characters')
+    return value, None
+
+
+def _not_open(status, data):
+    """The box's 404 for patch servers on an estate where the CVE is open nowhere: an outcome, not a failure."""
+    return (status == 404 and isinstance(data, dict) and not data.get('not_json')
+            and bool(NOT_OPEN_RE.search(_detail(data))))
+
+
+def on_off(value):
+    """A /health flag as on or off: the box sends duo_mode as a boolean."""
+    if isinstance(value, bool):
+        return 'on' if value else 'off'
+    text = str(value if value is not None else '').strip().lower()
+    if text in ('true', 'on', 'yes', '1'):
+        return 'on'
+    if text in ('false', 'off', 'no', '0'):
+        return 'off'
+    return 'unknown'
+
+
+def controls_state(mode):
+    """/health's controls_mode as on or off: agent_observability is the Agent Observability Controls deciding;
+    local is the same Controls evaluated in-process (development only)."""
+    if isinstance(mode, bool):
+        return on_off(mode)
+    text = str(mode or '').strip().lower()
+    if text == 'agent_observability':
+        return 'on'
+    if text == 'local':
+        return MSG_CONTROLS_LOCAL
+    return on_off(text)
 
 
 def toolchain_view(toolchain):
@@ -116,6 +188,7 @@ class PatchbotConnector(BaseConnector):
         super(PatchbotConnector, self).__init__()
         self._client = None
         self._config_error = None
+        self._notes = []
 
     # -- lifecycle -------------------------------------------------------------
 
@@ -194,16 +267,16 @@ class PatchbotConnector(BaseConnector):
                 servers.append(item)
         return servers
 
-    def _es_fields(self, action_result, param):
-        """The optional fields every run that changes the estate takes, cleaned: investigation_id,
-        finding_id, requested_by and reason, as a dict of the ones given. None after an error: an ID that
-        still holds an ES token or does not match its pattern is refused before any HTTP call."""
+    def _es_fields(self, param):
+        """The optional fields every run that changes the estate takes, as a dict of the ones given:
+        investigation_id, finding_id and requested_by cleaned by audit_value (never an error: 1.1.1), and reason.
+        What was left out is kept in self._notes for the action's message."""
         fields = {}
-        for name, what in (('investigation_id', 'Enterprise Security ID'), ('finding_id', 'Enterprise Security ID'),
-                           ('requested_by', 'user name')):
-            value = self._value(action_result, param, name, ES_ID_RE, what)
-            if value is None:
-                return None
+        for name in AUDIT_FIELDS:
+            value, note = audit_value(name, param.get(name))
+            if note:
+                self._notes.append(note)
+                self.debug_print(note)
             if value:
                 fields[name] = value
         reason = ' '.join(str(param.get('reason') or '').split())[:REASON_LIMIT]
@@ -211,31 +284,63 @@ class PatchbotConnector(BaseConnector):
             fields['reason'] = reason
         return fields
 
+    def _with_notes(self, message):
+        if not self._notes:
+            return message
+        return '{} Note: {}.'.format(message.rstrip('.') + '.', '; '.join(self._notes))
+
+    def _no_answer(self, what, method, context):
+        """A request that went out with no answer: what happened, then what to do before running again."""
+        follow = MSG_NO_ANSWER_NEXT.get(method, '').format(change_id=context.get('change_id') or 'the change')
+        if method in READS:
+            return '{}. {}'.format(what, follow).strip()
+        return MSG_NO_ANSWER.format(what=what, next=follow).strip()
+
     def _call(self, action_result, method, *args, **context):
         """(status, data) from the client, or (None, None) after setting an error. context names what the
         HTTP messages mention (operator, change_id) and may carry messages, a {status: text} that replaces
-        MSG_HTTP's entries for this action."""
+        MSG_HTTP's entries for this action, and accept(status, body), true for a non-200 JSON answer the handler
+        takes as an outcome (no error is set). Only a JSON answer is PatchBot's own: a page that is not JSON came
+        from the tunnel or proxy in front of the box, whatever its status."""
         try:
             status, data = getattr(self._client, method)(*args)
+        except PatchBotNoAnswer as exc:
+            action_result.set_status(phantom.APP_ERROR, self._no_answer(str(exc), method, context))
+            return None, None
         except PatchBotError as exc:
             action_result.set_status(phantom.APP_ERROR, str(exc))
             return None, None
-        if status == 200:
+        body = data if isinstance(data, dict) else {}
+        not_json = bool(body.get('not_json'))
+        detail = _detail(data) or 'no detail'
+        if status == 200 and not not_json:
+            return status, data
+        accept = context.get('accept')
+        if accept and not not_json and accept(status, body):
             return status, data
         messages = dict(MSG_HTTP)
         messages.update(context.get('messages') or {})
         if 300 <= status < 400:
-            action_result.set_status(phantom.APP_ERROR, MSG_REDIRECT.format(status=status))
+            message = MSG_REDIRECT.format(status=status)
+        elif status in GAVE_UP:
+            message = self._no_answer(MSG_GAVE_UP.format(status=status), method, context)
+        elif status == 503 and not not_json and body.get('retry') is True:
+            message = MSG_RETRY.format(detail=detail.rstrip('.'))
+        elif status == 503 and not not_json and DISABLED_RE.search(detail):
+            message = MSG_HTTP[503]
+        elif not_json and status == 200:
+            message = MSG_NOT_API.format(status=status, detail=detail)
+        elif not_json or status in (502, 503) or 520 <= status <= 530:
+            message = MSG_PROXY.format(status=status, detail=detail)
         elif status in messages:
-            body = data if isinstance(data, dict) else {}
-            action_result.set_status(phantom.APP_ERROR, messages[status].format(
-                detail=_detail(data) or 'no detail', operator=context.get('operator') or 'the named operator',
+            message = messages[status].format(
+                detail=detail, operator=context.get('operator') or 'the named operator',
                 change_id=context.get('change_id') or 'the named change',
-                change_status=' '.join(str(body.get('status') or 'unknown').split())[:60]))
+                change_status=' '.join(str(body.get('status') or 'unknown').split())[:60])
         else:
-            action_result.set_status(phantom.APP_ERROR, MSG_UNEXPECTED.format(
-                status=status, detail=_detail(data) or 'no detail'))
-        return status, data
+            message = MSG_UNEXPECTED.format(status=status, detail=detail)
+        action_result.set_status(phantom.APP_ERROR, message)
+        return (None, None) if status == 200 else (status, data)
 
     # -- actions ---------------------------------------------------------------
 
@@ -255,7 +360,8 @@ class PatchbotConnector(BaseConnector):
                 _detail(data) or 'no detail'))
         message = MSG_TEST_OK.format(version=data.get('version') or '?', host=self._client.host,
                                      estate=data.get('estate_owner') or '?',
-                                     controls=data.get('controls_mode') or '?', duo=data.get('duo_mode') or '?')
+                                     controls=controls_state(data.get('controls_mode')),
+                                     duo=on_off(data.get('duo_mode')))
         if isinstance(data.get('apply_on_approval'), bool):
             message += '; ' + MSG_APPLY_ON_APPROVAL[data['apply_on_approval']]
         self.save_progress(message)
@@ -280,14 +386,13 @@ class PatchbotConnector(BaseConnector):
         body = {'cve': cve, 'operator': operator}
         if servers:
             body['servers'] = servers
-        fields = self._es_fields(action_result, param)
-        if fields is None:
-            return action_result.get_status()
-        body.update(fields)
+        body.update(self._es_fields(param))
 
         self.save_progress('Asking PatchBot to patch {} as {}{}'.format(
             cve, operator, ' on ' + ', '.join(servers) if servers else ' on every affected server'))
-        status, data = self._call(action_result, 'remediate', body, operator=operator)
+        status, data = self._call(action_result, 'remediate', body, operator=operator, accept=_not_open)
+        if status == 404 and _not_open(status, data):
+            return self._nothing_to_patch(action_result, cve, operator, data)
         if status != 200:
             if status == 409 and isinstance(data, dict):
                 action_result.add_data(dict(data, simulated=False))
@@ -305,9 +410,12 @@ class PatchbotConnector(BaseConnector):
         record['simulated'] = False
         action_result.add_data(record)
         operator_info = data.get('operator') or {}
+        # 4.27.0: the changes whose window closed before they were applied, by ID; the next run opens a new one.
+        expired = [c for c in (data.get('expired') or []) if isinstance(c, str)]
         summary = {
             'patched': counts['patched'],
             'awaiting_approval': counts['awaiting_approval'],
+            'awaiting_apply': counts['awaiting_apply'],
             'denied': counts['denied'],
             'failed': counts['failed'],
             'already_fixed': counts['already_fixed'],
@@ -320,14 +428,32 @@ class PatchbotConnector(BaseConnector):
             'compensating_controls': ', '.join(toolchain_view(data.get('toolchain'))[2]),
             'standard_change': next((c.get('change_id') for c in changes if c.get('model') == 'standard'), None),
             'normal_change': next((c.get('change_id') for c in changes if c.get('model') == 'normal'), None),
+            'expired_changes': len(expired),
             'simulated': False,
         }
         action_result.update_summary(summary)
-        message = data.get('summary') or '{} patched, {} awaiting approval, {} denied'.format(
-            counts['patched'], counts['awaiting_approval'], counts['denied'])
+        nothing = not any(counts[k] for k in ('patched', 'awaiting_approval', 'awaiting_apply', 'denied', 'failed'))
+        tally = '{} patched, {} awaiting approval, {} awaiting apply change, {} denied'.format(
+            counts['patched'], counts['awaiting_approval'], counts['awaiting_apply'], counts['denied'])
+        message = data.get('summary') or (MSG_NOTHING_TO_PATCH.format(cve=summary['cve']) if nothing else tally)
+        # The toolchain block is optional: PatchBot builds that drop it from the result need no note.
         note = _compensation_note(*toolchain_view(data.get('toolchain'))[1:])
         message = ' '.join(str(message).split())[:900] + (' ' + note if note else '')
-        return action_result.set_status(phantom.APP_SUCCESS, message)
+        return action_result.set_status(phantom.APP_SUCCESS, self._with_notes(message))
+
+    def _nothing_to_patch(self, action_result, cve, operator, data):
+        """The box's 404 "<cve> is not open on any server in this estate": the estate is already patched (for
+        example once a room's first apply change has run). An outcome, not a failure: success, every count 0."""
+        detail = _detail(data)
+        action_result.add_data({'cve': cve, 'results': [], 'changes': [], 'denied': [], 'detail': detail,
+                                'summary': MSG_NOTHING_TO_PATCH.format(cve=cve), 'simulated': False})
+        action_result.update_summary({
+            'patched': 0, 'awaiting_approval': 0, 'awaiting_apply': 0, 'denied': 0, 'failed': 0, 'already_fixed': 0,
+            'run_id': None, 'cve': cve, 'operator': operator, 'operator_role': None, 'toolchain': None,
+            'toolchain_compensated': '', 'compensating_controls': '', 'standard_change': None, 'normal_change': None,
+            'expired_changes': 0, 'simulated': False})
+        return action_result.set_status(phantom.APP_SUCCESS,
+                                        self._with_notes(MSG_NOTHING_TO_PATCH.format(cve=cve)))
 
     def _handle_get_change_status(self, param):
         action_result = self.add_action_result(ActionResult(dict(param)))
@@ -351,10 +477,14 @@ class PatchbotConnector(BaseConnector):
             'status': data.get('status'), 'approver': data.get('approver'),
             'patched': tally['patched'], 'awaiting_approval': tally['awaiting_approval'], 'open': tally['open'],
         })
-        return action_result.set_status(phantom.APP_SUCCESS, MSG_CHANGE.format(
+        message = MSG_CHANGE.format(
             change_id=data.get('change_id') or change_id, model=data.get('model') or '?',
             status=data.get('status') or '?', patched=tally['patched'], waiting=tally['awaiting_approval'],
-            open=tally['open']))
+            open=tally['open'])
+        if data.get('window_start') and data.get('window_end'):
+            # 4.27.0: a normal change's two-hour window opens at its approval; apply change runs inside it.
+            message += MSG_WINDOW.format(start=data['window_start'], end=data['window_end'])
+        return action_result.set_status(phantom.APP_SUCCESS, message)
 
     def _handle_apply_change(self, param):
         """Patch under an approved normal change. The Change Board's approval only records the decision
@@ -371,9 +501,7 @@ class PatchbotConnector(BaseConnector):
                                 required=True, transform=lambda v: v.upper())
         if change_id is None:
             return action_result.get_status()
-        body = self._es_fields(action_result, param)
-        if body is None:
-            return action_result.get_status()
+        body = self._es_fields(param)
 
         self.save_progress('Asking PatchBot to patch under the approved change {}'.format(change_id))
         status, data = self._call(action_result, 'apply_change', change_id, body,
@@ -383,6 +511,10 @@ class PatchbotConnector(BaseConnector):
                 action_result.add_data(dict(data, simulated=False))
                 action_result.update_summary({'change_id': data.get('change_id') or change_id,
                                               'status': data.get('status'), 'simulated': False})
+                if str(data.get('status') or '').lower() == 'expired':
+                    # 4.27.0: the window closed before the change was applied; it is never renewed.
+                    action_result.set_status(phantom.APP_ERROR, MSG_APPLY_EXPIRED.format(
+                        change_id=data.get('change_id') or change_id))
             return action_result.get_status()
 
         results = [r for r in (data.get('results') or []) if isinstance(r, dict)]
@@ -405,7 +537,7 @@ class PatchbotConnector(BaseConnector):
         })
         message = data.get('summary') or MSG_APPLIED.format(
             change_id=data.get('change_id') or change_id, status=data.get('status') or '?', **counts)
-        return action_result.set_status(phantom.APP_SUCCESS, ' '.join(str(message).split())[:900])
+        return action_result.set_status(phantom.APP_SUCCESS, self._with_notes(' '.join(str(message).split())[:900]))
 
     def _handle_scan_toolchain(self, param):
         action_result = self.add_action_result(ActionResult(dict(param)))

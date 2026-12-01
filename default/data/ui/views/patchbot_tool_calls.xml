@@ -10,7 +10,7 @@
             "type": "ds.search",
             "name": "Tool calls",
             "options": {
-                "query": "`patchbot_tool` event_type=\"tool_call\"\n| eval tool_server=coalesce(tool_server, \"unknown\"), decision=coalesce(lower(decision), \"unknown\"), ai_defense_action=coalesce(ai_defense_action, \"none\"), is_error=if(decision==\"error\" OR (isnotnull(error) AND error!=\"\"), 1, 0)\n| fields _time, tool_server, tool_name, decision, latency_ms, ai_defense_action, ai_defense_rules, error, is_error, initiator, dest, model, trace_id, tool_call_id, patchbot_session_id"
+                "query": "`patchbot_tool` event_type=\"tool_call\"\n| eval tool_server=coalesce(tool_server, \"unknown\"), decision=coalesce(lower(decision), \"unknown\"), ai_defense_action=coalesce(ai_defense_action, \"none\"), is_error=if(lower(status)==\"error\" OR (isnotnull(controls_error) AND controls_error!=\"\"), 1, 0)\n| fields _time, tool_server, tool_name, decision, latency_ms, ai_defense_action, ai_defense_rules, status, controls_error, is_error, initiator, dest, model, trace_id, tool_call_id, patchbot_session_id"
             }
         },
         "ds_kpi_calls": {
@@ -77,20 +77,12 @@
                 "query": "| stats count as calls, count(eval(decision==\"allow\")) as allow, count(eval(decision==\"observe\")) as observe, count(eval(decision==\"deny\")) as deny, count(eval(decision==\"steer\")) as steer, sum(is_error) as errors, median(latency_ms) as p50_ms, perc95(latency_ms) as p95_ms by tool_server, tool_name\n| eval p50_ms=round(p50_ms, 0), p95_ms=round(p95_ms, 0)\n| sort - calls\n| head 15"
             }
         },
-        "ds_ai_defense": {
-            "type": "ds.chain",
-            "name": "AI Defense verdicts",
-            "options": {
-                "extend": "ds_calls",
-                "query": "| stats count by ai_defense_action\n| sort - count"
-            }
-        },
         "ds_every_call": {
             "type": "ds.chain",
             "name": "Every tool call",
             "options": {
                 "extend": "ds_calls",
-                "query": "| sort - _time\n| head 500\n| eval time=strftime(_time, \"%Y-%m-%d %H:%M:%S\"), ai_defense_rules=mvjoin(ai_defense_rules, \", \")\n| table time, tool_server, tool_name, decision, latency_ms, ai_defense_action, ai_defense_rules, initiator, dest, error, model, trace_id"
+                "query": "| sort - _time\n| head 500\n| eval time=strftime(_time, \"%Y-%m-%d %H:%M:%S\"), ai_defense_rules=mvjoin(ai_defense_rules, \", \")\n| table time, tool_server, tool_name, decision, latency_ms, ai_defense_action, ai_defense_rules, initiator, dest, status, controls_error, model, trace_id"
             }
         }
     },
@@ -100,7 +92,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## Agent Tool Calls\nEvery tool call PatchBot made, on any MCP server, with its verdict, latency and errors."
+                "markdown": "## Agent Tool Calls\nEvery tool call PatchBot made, with its verdict, latency and errors."
             }
         },
         "viz_kpi_calls": {
@@ -153,7 +145,7 @@
             "options": {
                 "backgroundColor": "#31373E",
                 "majorColor": "#FFFFFF",
-                "underLabel": "% of calls with an error",
+                "underLabel": "% of calls that failed",
                 "sparklineDisplay": "off",
                 "trendDisplay": "off",
                 "numberPrecision": 0
@@ -217,7 +209,7 @@
         "viz_error_rate": {
             "type": "splunk.line",
             "title": "Error rate over time",
-            "description": "Share of tool calls that ended in an error",
+            "description": "Share of tool calls that failed or whose Controls check failed",
             "dataSources": {
                 "primary": "ds_error_rate"
             },
@@ -252,33 +244,6 @@
                 "backgroundColor": "transparent",
                 "count": 7,
                 "headerVisibility": "fixed"
-            }
-        },
-        "viz_rect_ai_defense": {
-            "type": "splunk.rectangle",
-            "options": {
-                "fillColor": "#31373E",
-                "fillOpacity": 1,
-                "rx": 8,
-                "strokeColor": "#31373E",
-                "strokeWidth": 1
-            }
-        },
-        "viz_ai_defense": {
-            "type": "splunk.bar",
-            "title": "Cisco AI Defense verdicts",
-            "description": "Verdict on each rendered call; none = no verdict recorded",
-            "dataSources": {
-                "primary": "ds_ai_defense"
-            },
-            "options": {
-                "backgroundColor": "transparent",
-                "legendDisplay": "off",
-                "xAxisTitleVisibility": "hide",
-                "yAxisTitleText": "tool calls",
-                "seriesColors": [
-                    "#5A9BD5"
-                ]
             }
         },
         "viz_rect_every_call": {
@@ -442,7 +407,7 @@
                 "position": {
                     "x": 0,
                     "y": 562,
-                    "w": 920,
+                    "w": 1440,
                     "h": 320
                 }
             },
@@ -452,27 +417,7 @@
                 "position": {
                     "x": 8,
                     "y": 570,
-                    "w": 904,
-                    "h": 304
-                }
-            },
-            {
-                "item": "viz_rect_ai_defense",
-                "type": "block",
-                "position": {
-                    "x": 936,
-                    "y": 562,
-                    "w": 504,
-                    "h": 320
-                }
-            },
-            {
-                "item": "viz_ai_defense",
-                "type": "block",
-                "position": {
-                    "x": 944,
-                    "y": 570,
-                    "w": 488,
+                    "w": 1424,
                     "h": 304
                 }
             },

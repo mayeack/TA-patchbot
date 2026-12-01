@@ -10,7 +10,7 @@
             "type": "ds.search",
             "name": "Chain events",
             "options": {
-                "query": "`patchbot_events` [ search `patchbot_events` (finding_id=$finding_id|s$ OR change_id=$change_id|s$ OR investigation_id=$investigation_id|s$ OR investigation_id!=\"\" OR change_id!=\"\")\n    | eval typed=if($finding_id|s$==\"none\" AND $change_id|s$==\"none\" AND $investigation_id|s$==\"none\", 0, 1), seed=coalesce(nullif(investigation_id, \"\"), nullif(change_id, \"\"))\n    | search typed=0 OR finding_id=$finding_id|s$ OR change_id=$change_id|s$ OR investigation_id=$investigation_id|s$\n    | eventstats latest(seed) as newest_seed\n    | where typed==1 OR investigation_id==newest_seed OR change_id==newest_seed\n    | eval c=coalesce(cve, signature_id), k=mvappend(if(isnotnull(finding_id) AND finding_id!=\"\", \"finding_id=\\\"\".finding_id.\"\\\"\", null()), if(isnotnull(change_id) AND change_id!=\"\", \"change_id=\\\"\".change_id.\"\\\"\", null()), if(isnotnull(investigation_id) AND investigation_id!=\"\", \"investigation_id=\\\"\".investigation_id.\"\\\"\", null()), if(isnotnull(estate_owner) AND estate_owner!=\"\" AND isnotnull(c) AND c!=\"\", \"(estate_owner=\\\"\".estate_owner.\"\\\" (cve=\\\"\".c.\"\\\" OR signature_id=\\\"\".c.\"\\\"))\", null()))\n    | stats values(k) as k\n    | eval search=if(isnotnull(k), \"(\".mvjoin(k, \" OR \").\")\", \"(finding_id=\\\"no-match\\\")\")\n    | fields search ]\n| eval c=coalesce(cve, signature_id), who=coalesce(initiator, actor, approver, requested_by), hop=case(event_type==\"vulnerability_report\", \"scanner report\", event_type==\"finding_opened\", \"finding opened\", event_type==\"finding_rerated\", \"finding re-rated\", event_type==\"finding_dismissed\", \"finding dismissed\", event_type==\"finding_reopened\", \"finding reopened\", event_type==\"tool_call\", \"tool call and verdict\", event_type==\"change_opened\", \"change opened\", event_type==\"change_approval_requested\", \"change approval requested\", event_type==\"change_self_approval_refused\", \"self-approval refused\", event_type==\"change_rejected\", \"change rejected\", event_type==\"change_approved\", \"change approved\", event_type==\"patch_installed\", \"patch installed\", event_type==\"patch_failed\", \"patch failed\", event_type==\"finding_fixed\", \"finding fixed\", event_type==\"change_closed\", \"change closed\", sourcetype==\"pseudoco:patchbot:session\", \"session: \".event_type, sourcetype==\"pseudoco:patchbot:estate\", \"estate: \".event_type, 1=1, coalesce(event_type, \"unknown\")), detail=case(event_type==\"vulnerability_report\", coalesce(dest, \"?\").\" \".coalesce(status, \"\").\" (\".coalesce(severity, \"unrated\").\", scan \".coalesce(scan_mode, \"?\").\")\", event_type==\"tool_call\", coalesce(tool_server, \"?\").\"/\".coalesce(tool_name, \"?\").\" -> \".coalesce(decision, \"?\").if(isnotnull(controls_matched), \" [\".mvjoin(controls_matched, \", \").\"]\", \"\"), sourcetype==\"pseudoco:patchbot:change\", coalesce(change_id, \"?\").\" \".coalesce(status, \"\").\" requested by \".coalesce(requested_by, \"?\").if(isnotnull(approver) AND approver!=\"\", \", approver \".approver, \"\"), sourcetype==\"pseudoco:patchbot:patch\", coalesce(dest, \"?\").\" (\".coalesce(dest_env, \"?\").\") \".coalesce(package, \"\").\" \".coalesce(version_before, \"?\").\" -> \".coalesce(version_after, \"?\").\" \".coalesce(status, \"\"), sourcetype==\"pseudoco:patchbot:finding\", coalesce(severity, \"\").\" \".coalesce(status, \"\").if(isnotnull(resolution) AND resolution!=\"\", \" (\".resolution.\")\", \"\"), 1=1, coalesce(dest, \"\"))\n| fields _time, sourcetype, event_type, hop, detail, who, c, estate_owner, finding_id, change_id, investigation_id, patchbot_session_id"
+                "query": "`patchbot_events` NOT sourcetype=\"pseudoco:patchbot:mcp_scan\" [ search `patchbot_events` NOT sourcetype=\"pseudoco:patchbot:mcp_scan\"\n    | eval t_f=trim($finding_id|s$), t_c=trim($change_id|s$), t_i=trim($investigation_id|s$), t_f=if(t_f==\"*\", \"\", t_f), t_c=if(t_c==\"*\", \"\", t_c), t_i=if(t_i==\"*\", \"\", t_i), typed=if(t_f==\"\" AND t_c==\"\" AND t_i==\"\", 0, 1), seed=coalesce(nullif(investigation_id, \"\"), nullif(change_id, \"\"))\n    | eval m=if((typed==0 AND isnotnull(seed)) OR (t_f!=\"\" AND like(lower(finding_id), lower(replace(t_f, \"[*]\", \"%\")))) OR (t_c!=\"\" AND like(lower(change_id), lower(replace(t_c, \"[*]\", \"%\")))) OR (t_i!=\"\" AND like(lower(investigation_id), lower(replace(t_i, \"[*]\", \"%\")))), 1, 0), mseed=if(m==1, seed, null())\n    | eventstats latest(mseed) as newest_seed\n    | eval sinv=if(isnotnull(newest_seed) AND change_id==newest_seed AND investigation_id!=\"\", investigation_id, null())\n    | eventstats latest(sinv) as pivot_inv\n    | eval chain_id=coalesce(pivot_inv, newest_seed)\n    | where (isnotnull(chain_id) AND (investigation_id==chain_id OR change_id==chain_id)) OR (isnull(chain_id) AND m==1)\n    | eval c=coalesce(cve, signature_id), k=mvappend(if(investigation_id!=\"\", \"investigation_id=\\\"\".investigation_id.\"\\\"\", null()), if(change_id!=\"\", \"change_id=\\\"\".change_id.\"\\\"\", null()), if(isnull(chain_id) AND finding_id!=\"\", \"finding_id=\\\"\".finding_id.\"\\\"\", null()), if(estate_owner!=\"\" AND c!=\"\", \"(estate_owner=\\\"\".estate_owner.\"\\\" (cve=\\\"\".c.\"\\\" OR signature_id=\\\"\".c.\"\\\") (sourcetype=\\\"pseudoco:patchbot:vuln\\\" OR sourcetype=\\\"pseudoco:patchbot:finding\\\"))\", null()), if(isnotnull(chain_id) AND estate_owner!=\"\", \"(estate_owner=\\\"\".estate_owner.\"\\\" sourcetype=\\\"pseudoco:patchbot:estate\\\" event_type=\\\"estate_reset\\\")\", null()))\n    | stats values(k) as k\n    | eval search=if(isnotnull(k), \"(\".mvjoin(k, \" OR \").\")\", \"(finding_id=\\\"no-match\\\")\")\n    | fields search ]\n| eval anchor=if(in(sourcetype, \"pseudoco:patchbot:vuln\", \"pseudoco:patchbot:finding\", \"pseudoco:patchbot:estate\"), 0, 1), a_time=if(anchor==1, _time, null()), inv_key=nullif(investigation_id, \"\"), chg_key=nullif(change_id, \"\")\n| eventstats min(a_time) as chain_first\n| eventstats max(anchor) as inv_ok by inv_key\n| eventstats max(anchor) as chg_ok by chg_key\n| eval r_time=if(event_type==\"estate_reset\" AND _time<=chain_first, _time, null()), n_time=if(event_type==\"estate_reset\" AND _time>chain_first, _time, null())\n| eventstats max(r_time) as chain_from, min(n_time) as chain_to\n| eval chain_from=coalesce(chain_from, chain_first)\n| where isnull(chain_first) OR anchor==1 OR (_time>=chain_from AND (isnull(chain_to) OR _time<chain_to) AND (event_type!=\"estate_reset\" OR _time==chain_from) AND (isnull(inv_key) OR inv_ok==1) AND (isnull(chg_key) OR chg_ok==1))\n| eval c=coalesce(cve, signature_id), who=coalesce(initiator, actor, approver, requested_by), hop=case(event_type==\"vulnerability_report\", \"scanner report\", event_type==\"finding_opened\", \"finding opened\", event_type==\"finding_rerated\", \"finding re-rated\", event_type==\"finding_dismissed\", \"finding dismissed\", event_type==\"finding_reopened\", \"finding reopened\", event_type==\"tool_call\", \"tool call and verdict\", event_type==\"change_opened\", \"change opened\", event_type==\"change_approval_requested\", \"change approval requested\", event_type==\"change_self_approval_refused\", \"self-approval refused\", event_type==\"change_rejected\", \"change rejected\", event_type==\"change_approved\", \"change approved\", event_type==\"patch_installed\", \"patch installed\", event_type==\"patch_failed\", \"patch failed\", event_type==\"finding_fixed\", \"finding fixed\", event_type==\"change_closed\", \"change closed\", event_type==\"change_expired\", \"change expired\", event_type==\"change_withdrawn\", \"change withdrawn\", sourcetype==\"pseudoco:patchbot:firewall\", \"perimeter: \".replace(event_type, \"_\", \" \"), sourcetype==\"pseudoco:patchbot:session\", \"session: \".event_type, sourcetype==\"pseudoco:patchbot:estate\", \"estate: \".event_type, 1=1, coalesce(event_type, \"unknown\")), detail=case(event_type==\"vulnerability_report\", coalesce(dest, \"?\").\" \".coalesce(status, \"\").\" (\".coalesce(severity, \"unrated\").\", scan \".coalesce(scan_mode, \"?\").\")\", event_type==\"tool_call\", coalesce(tool_server, \"?\").\"/\".coalesce(tool_name, \"?\").\" -> \".coalesce(decision, \"?\").if(isnotnull(controls_matched), \" [\".mvjoin(controls_matched, \", \").\"]\", \"\"), sourcetype==\"pseudoco:patchbot:change\", coalesce(change_id, \"?\").\" \".coalesce(status, \"\").\" requested by \".coalesce(requested_by, \"?\").if(isnotnull(approver) AND approver!=\"\", \", approver \".approver, \"\"), sourcetype==\"pseudoco:patchbot:patch\", coalesce(dest, \"?\").\" (\".coalesce(dest_env, \"?\").\") \".coalesce(package, \"\").\" \".coalesce(version_before, \"?\").\" -> \".coalesce(version_after, \"?\").\" \".coalesce(status, \"\"), sourcetype==\"pseudoco:patchbot:firewall\", coalesce(src, \"?\").\" \".coalesce(action, \"\").if(isnotnull(dest) AND dest!=\"\", \" -> \".dest, \"\").if(isnotnull(rule_id) AND rule_id!=\"\", \" (\".rule_id.\")\", \"\"), sourcetype==\"pseudoco:patchbot:finding\", coalesce(severity, \"\").\" \".coalesce(status, \"\").if(isnotnull(resolution) AND resolution!=\"\", \" (\".resolution.\")\", \"\"), 1=1, coalesce(dest, \"\"))\n| fields _time, sourcetype, event_type, hop, detail, who, c, estate_owner, finding_id, change_id, investigation_id, patchbot_session_id"
             }
         },
         "ds_checklist": {
@@ -35,6 +35,13 @@
             "options": {
                 "extend": "ds_chain",
                 "query": "| sort 0 _time\n| eval time=strftime(_time, \"%Y-%m-%d %H:%M:%S\")\n| table time, hop, detail, who, sourcetype, finding_id, change_id, investigation_id, patchbot_session_id"
+            }
+        },
+        "ds_resolve_status": {
+            "type": "ds.search",
+            "name": "Resolve status",
+            "options": {
+                "query": "`patchbot_resolve_log`\n| rex \"patchbotresolve status=(?<resolve_status>[^ ]+) target=(?<resolve_target>[^ ]+) http=(?<resolve_http>[^ ]+)\"\n| rex \"check=(?<resolve_check>[^ ]+) dry_run=(?<dry_run>[^ ]+)\"\n| eval resolve_detail=trim(mvindex(split(_raw, \" detail=\"), 1), urldecode(\"%22\") . \" \")\n| where isnotnull(resolve_status) AND (isnull(dry_run) OR dry_run!=\"True\")\n| stats latest(_time) as last_run, latest(resolve_status) as status, latest(resolve_http) as http, latest(resolve_check) as check, latest(resolve_detail) as detail, count as runs by resolve_target\n| where in(status, \"failed\", \"not_found\", \"no_target\", \"not_ours\")\n| sort - last_run\n| eval last_run=strftime(last_run, \"%Y-%m-%d %H:%M:%S\")\n| table last_run, resolve_target, status, http, check, detail, runs"
             }
         }
     },
@@ -132,6 +139,29 @@
                 "count": 15,
                 "headerVisibility": "fixed"
             }
+        },
+        "viz_rect_resolve_status": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_resolve_status": {
+            "type": "splunk.table",
+            "title": "Resolve status",
+            "description": "Failed, not-found, no-target and not-ours resolve rows, from the resolve log",
+            "dataSources": {
+                "primary": "ds_resolve_status"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "count": 5,
+                "headerVisibility": "fixed"
+            }
         }
     },
     "inputs": {
@@ -148,7 +178,7 @@
             "title": "Finding ID (PB-<owner>-<cve>)",
             "options": {
                 "token": "finding_id",
-                "defaultValue": "none"
+                "defaultValue": ""
             }
         },
         "input_change": {
@@ -156,7 +186,7 @@
             "title": "Change ID (CHG-...)",
             "options": {
                 "token": "change_id",
-                "defaultValue": "none"
+                "defaultValue": ""
             }
         },
         "input_investigation": {
@@ -164,7 +194,7 @@
             "title": "Investigation ID (ES-...)",
             "options": {
                 "token": "investigation_id",
-                "defaultValue": "none"
+                "defaultValue": ""
             }
         }
     },
@@ -184,7 +214,7 @@
         "type": "absolute",
         "options": {
             "width": 1440,
-            "height": 1170,
+            "height": 1446,
             "showTitleAndDescription": true,
             "backgroundColor": "#171D21"
         },
@@ -257,6 +287,26 @@
                     "y": 544,
                     "w": 1424,
                     "h": 604
+                }
+            },
+            {
+                "item": "viz_rect_resolve_status",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 1172,
+                    "w": 1440,
+                    "h": 260
+                }
+            },
+            {
+                "item": "viz_resolve_status",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 1180,
+                    "w": 1424,
+                    "h": 244
                 }
             }
         ],

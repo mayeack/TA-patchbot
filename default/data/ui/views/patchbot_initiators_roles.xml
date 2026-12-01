@@ -53,14 +53,6 @@
                 "query": "| where event_type==\"session_started\" AND auth_method==\"role_map\"\n| stats count as v"
             }
         },
-        "ds_kpi_revoked": {
-            "type": "ds.chain",
-            "name": "Sessions revoked",
-            "options": {
-                "extend": "ds_sessions",
-                "query": "| where event_type==\"session_revoked\"\n| stats count as v"
-            }
-        },
         "ds_by_role": {
             "type": "ds.chain",
             "name": "Sessions by role and sign-in method",
@@ -96,7 +88,14 @@
             "type": "ds.search",
             "name": "Sessions",
             "options": {
-                "query": "(`patchbot_session`) OR (`patchbot_tool` event_type=\"tool_call\")\n| where isnotnull(patchbot_session_id) AND patchbot_session_id!=\"\"\n| eval is_tool=if(sourcetype==\"pseudoco:patchbot:tool\", 1, 0), is_deny=if(is_tool==1 AND decision==\"deny\", 1, 0), session_event=if(is_tool==0, event_type, null()), start_time=if(event_type==\"session_started\", _time, null()), end_time=if(event_type==\"session_ended\" OR event_type==\"session_revoked\", _time, null())\n| stats min(start_time) as started, max(end_time) as ended, latest(session_event) as last_session_event, values(initiator) as initiator, values(initiator_role) as role, values(auth_method) as auth_method, values(duo_groups) as duo_groups, values(model) as model, sum(is_tool) as tool_calls, sum(is_deny) as denied by patchbot_session_id\n| eval state=case(last_session_event==\"session_revoked\", \"revoked\", last_session_event==\"session_ended\", \"ended\", isnotnull(started), \"active\", 1=1, \"started before the time range\"), minutes=if(isnotnull(started), round((coalesce(ended, now())-started)/60, 1), null())\n| sort - started\n| eval started=strftime(started, \"%Y-%m-%d %H:%M\"), duo_groups=mvjoin(duo_groups, \", \")\n| table patchbot_session_id, initiator, role, auth_method, duo_groups, model, state, started, minutes, tool_calls, denied"
+                "query": "(`patchbot_session`) OR (`patchbot_tool` event_type=\"tool_call\")\n| where isnotnull(patchbot_session_id) AND patchbot_session_id!=\"\"\n| eval is_tool=if(sourcetype==\"pseudoco:patchbot:tool\", 1, 0), is_deny=if(is_tool==1 AND decision==\"deny\", 1, 0), start_time=if(event_type==\"session_started\", _time, null())\n| stats min(start_time) as started, max(_time) as last_activity, values(initiator) as initiator, values(initiator_role) as role, values(auth_method) as auth_method, values(duo_groups) as duo_groups, values(model) as model, sum(is_tool) as tool_calls, sum(is_deny) as denied by patchbot_session_id\n| eval minutes=if(isnotnull(started), round((last_activity-started)/60, 1), null())\n| sort - started\n| eval started=if(isnotnull(started), strftime(started, \"%Y-%m-%d %H:%M\"), \"before the time range\"), last_activity=strftime(last_activity, \"%Y-%m-%d %H:%M\"), duo_groups=mvjoin(duo_groups, \", \")\n| table patchbot_session_id, initiator, role, auth_method, duo_groups, model, started, last_activity, minutes, tool_calls, denied"
+            }
+        },
+        "ds_kpi_denied_sessions": {
+            "type": "ds.search",
+            "name": "Sessions with a denied call",
+            "options": {
+                "query": "`patchbot_tool` event_type=\"tool_call\" decision=\"deny\"\n| where isnotnull(patchbot_session_id) AND patchbot_session_id!=\"\"\n| stats dc(patchbot_session_id) as v"
             }
         }
     },
@@ -177,32 +176,6 @@
                 "sparklineDisplay": "off",
                 "trendDisplay": "off",
                 "numberPrecision": 0
-            }
-        },
-        "viz_kpi_revoked": {
-            "type": "splunk.singlevalue",
-            "dataSources": {
-                "primary": "ds_kpi_revoked"
-            },
-            "options": {
-                "backgroundColor": "#31373E",
-                "majorColor": "> majorValue | rangeValue(majorColorConfig)",
-                "underLabel": "sessions revoked",
-                "sparklineDisplay": "off",
-                "trendDisplay": "off",
-                "numberPrecision": 0
-            },
-            "context": {
-                "majorColorConfig": [
-                    {
-                        "to": 1,
-                        "value": "#FFFFFF"
-                    },
-                    {
-                        "from": 1,
-                        "value": "#F8BE34"
-                    }
-                ]
             }
         },
         "viz_rect_by_role": {
@@ -326,7 +299,7 @@
         "viz_session_table": {
             "type": "splunk.table",
             "title": "Sessions",
-            "description": "One row per session: who, sign-in, duration, tool calls and denies",
+            "description": "One row per session: who, sign-in, tool calls, denies and last activity",
             "dataSources": {
                 "primary": "ds_session_table"
             },
@@ -334,6 +307,32 @@
                 "backgroundColor": "transparent",
                 "count": 10,
                 "headerVisibility": "fixed"
+            }
+        },
+        "viz_kpi_denied_sessions": {
+            "type": "splunk.singlevalue",
+            "dataSources": {
+                "primary": "ds_kpi_denied_sessions"
+            },
+            "options": {
+                "backgroundColor": "#31373E",
+                "majorColor": "> majorValue | rangeValue(majorColorConfig)",
+                "underLabel": "sessions with a denied call",
+                "sparklineDisplay": "off",
+                "trendDisplay": "off",
+                "numberPrecision": 0
+            },
+            "context": {
+                "majorColorConfig": [
+                    {
+                        "to": 1,
+                        "value": "#FFFFFF"
+                    },
+                    {
+                        "from": 1,
+                        "value": "#F8BE34"
+                    }
+                ]
             }
         }
     },
@@ -429,7 +428,7 @@
                 }
             },
             {
-                "item": "viz_kpi_revoked",
+                "item": "viz_kpi_denied_sessions",
                 "type": "block",
                 "position": {
                     "x": 1210,

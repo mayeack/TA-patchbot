@@ -1,12 +1,13 @@
 # ES Premier runbook: set up a stack for the Splunk-first PatchBot labs
 
 How to take an ES Premier Splunk Cloud stack and its paired SOAR from "TA-patchbot 2.0 installed"
-to "an attendee's attack raises a finding, the AI SOC analyst patches through PatchBot, and the
+to "an attendee's attack raises a finding, the Agentic SOC patches through PatchBot, and the
 investigation resolves itself". `tools/postdeploy.py` does it in one run; every step also has a
 Splunk Web path for a stack whose management port you cannot reach.
 
-Target as of 2026-11-19: stack `prd-shw-0ac567cc25243a` (Splunk Cloud 10.5, ES 8.8 Premier),
-paired SOAR `prd-shw-d070e3c77d469c` (8.8.0), expiring 2026-11-22.
+The stack and its paired SOAR are whatever you pass with `--stack` and `--soar-url`; nothing in the
+script or this runbook names a default stack. Check both hosts in the first lines of the script's
+output before a run that writes.
 
 ## What gets set up
 
@@ -20,7 +21,8 @@ paired SOAR `prd-shw-d070e3c77d469c` (8.8.0), expiring 2026-11-22.
 | 6 | Enable the detection and the resolve search | yes | ES > Content management; Settings > Searches, reports, and alerts |
 | 7 | AI SOC analyst on for the detection, with the plan as its preferred plan | `es_ai_settings` `ai_triage_detections` | Configure > AI > AI SOC analyst > Detections |
 | 8 | PatchBot and Perimeter Firewall connectors on "Ask for approval", default assets `patchbot` and `perimeter_firewall` | `es_ai_settings` `ai_triage_connectors` | Configure > AI > AI SOC analyst > Connectors |
-| 9 | Verify | read-only | R5 |
+| 9 | Verify: the detection, the plan's four actions bound to ids SOAR has now, the opt-in, both connectors | read-only | R5 |
+| After a connector install | Rebind: only the plan actions' SOAR action ids (2.0.17) | `--rebind` | **Upgrading a stack to 2.0.17** |
 | Last | On the box: `PATCHBOT_APPLY_ON_APPROVAL=false`, then restart, then test connectivity (2.0.15) | no: the script never touches the box | **Apply-on-approval: turn it off last** |
 
 The two searches of step 6 ship disabled. The detection names `exploited_vulnerability`, and ES
@@ -31,7 +33,7 @@ ships disabled since 2.0.15 and no step enables it: see **Out of sight since 2.0
 ## R0. Before you start
 
 - **TA-patchbot 2.0** is installed: Splunk Web > Apps > Install app from file >
-  `TA-patchbot-2.0.0.tgz` (built by `bash package.sh`; it passes Splunk Cloud vetting, then
+  `TA-patchbot-<version>.tgz` (built by `bash package.sh`; it passes Splunk Cloud vetting, then
   "Acknowledge and Install"; no restart needed).
 - **SOAR is paired** (Configure > Splunk SOAR > Pairing shows the paired tenant). The AI SOC
   analyst's Connectors and Detections pages appear only after pairing.
@@ -66,27 +68,39 @@ export PATCHBOT_AUTOMATION_TOKEN='...'      # the box's PATCHBOT_AUTOMATION_TOKE
 ```
 
 ```bash
-python3 tools/postdeploy.py --stack https://prd-shw-0ac567cc25243a.splunkcloud.com --soar-url https://prd-shw-d070e3c77d469c.soar.splunkcloud.com --patchbot-url https://pseudocoassistant.com --out patchbot-stack.json --soar-smoke-test --dry-run
+python3 tools/postdeploy.py --stack https://<stack>.splunkcloud.com --soar-url https://<soar>.soar.splunkcloud.com --patchbot-url https://pseudocoassistant.com --out patchbot-stack.json --soar-smoke-test --dry-run
 ```
 
 Read the per-step report, then run the same command without `--dry-run`. Secrets are read from the
 environment only and printed by their last 4 characters; the HEC token goes to `--out` (mode 0600).
-Every step is idempotent: a re-run converges and writes only what changed.
+Every step is idempotent: a re-run converges and writes only what changed. The plan is the one
+exception, on purpose (2.0.17): once a stack has a plan, a re-run saves it to a backup file and
+leaves it as it is (R2).
 
 Useful switches:
 
 - `--soar-only` runs step 4 and needs no splunkd.
 - `--es-only` runs steps 5-9. With no SOAR credential it finds the PatchBot app and asset through
   the ES pairing proxy, read-only, to bind the plan.
+- `--reseed-plan` replaces a live plan with the seed (2.0.17). Without it, step 5 on a stack that
+  already has the plan saves the live record to `plan-backup-patchbot_exploited_vulnerability-<UTC
+  time>.json` (mode 0600) and writes nothing. With it, the same backup is taken first. A reseed
+  restores the seed's text and searches over any hand edit and gives a renamed task a new id.
+- `--plan-backup-dir <dir>`: where that backup goes. Default: the folder of `--out`, or the
+  current folder.
+- `--rebind` runs only the rebind and then verify (2.0.17): it rewrites each plan action's SOAR
+  action id to the one SOAR has now and changes nothing else (R2). Run it after every connector
+  install.
 - `--soar-action-ids "block ip=<id>,patch servers=<id>,get change status=<id>,apply change=<id>"`
   gives the SOAR app_action ids an ES 8.8 plan binds by, for a run through the ES pairing proxy,
   which lists the action names but never their ids. With a SOAR credential the script reads the
-  ids itself. In a signed-in SOAR tab they are in `/rest/app_action?_filter_app=<app id>`, once
+  ids itself, and since 2.0.17 SOAR's ids win: a flag value that differs fails its row and is not
+  written. In a signed-in SOAR tab the ids are in `/rest/app_action?_filter_app=<app id>`, once
   for the PatchBot app (patch servers, get change status, apply change) and once for the
-  Perimeter Firewall app (block ip). **apply change** is new in the PatchBot connector 1.1.0
-  (2.0.15): its id exists only after the connector is upgraded. Read the other PatchBot ids again
-  after that upgrade instead of reusing the ones from before it. A binding with no id is reported
-  ("no SOAR action id") and left out; the rest of the plan is still written.
+  Perimeter Firewall app (block ip). **A connector install changes every action id**, even a
+  reinstall of the same app, so read them again after one instead of reusing the old ones. A
+  binding with no id is reported ("no SOAR action id") and left out; the rest of the plan is still
+  written, and a live binding of that action is kept.
 - `--skip-index-hec` skips steps 1-2.
 - `--insecure` skips splunkd TLS checks. `--patchbot-insecure` writes `verify_ssl = false` on the
   asset.
@@ -100,7 +114,12 @@ right: the setting goes off last (**Apply-on-approval: turn it off last**).
 
 - **Plan** (step 5): KV `missioncontrol/mc_response_templates`, `_key
   patchbot_exploited_vulnerability`, in the shape the stack's Mission Control reads (the step
-  reports it):
+  reports it). Since 2.0.17 it is written only on a stack that has no plan yet (the live read
+  answers 404), or with `--reseed-plan`. A live plan is first saved to a backup file (mode 0600);
+  without `--reseed-plan` the step stops there and reports "not reseeded, nothing written". Any
+  answer other than 200 or 404 on that read fails the step with nothing written. When Mission
+  Control's version cannot be read, a reseed keeps the format the live plan was written in, and a
+  stack with no plan fails the step instead of guessing:
   - **Mission Control 6.8 and later (ES 8.8)**, as the ES UI writes a plan: plain text. Every
     phase and task has an id (stable uuid5s, so a re-run keeps them), create and update times, and
     a task's working fields (`status` Pending, `notes`, `files`, `tag` and the rest). A plan action
@@ -119,8 +138,16 @@ right: the setting goes off last (**Apply-on-approval: turn it off last**).
     Firewall's **block ip**, Remediate gets **patch servers**, Verify gets **get change status**
     and then **apply change** (2.0.15; on ES 8.8 the task shows them under Respond as
     `get change status - PatchBot` and `apply change - PatchBot`), each with the tenant's app and
-    asset IDs. Actions an analyst attached in the ES UI survive a re-run on a task the seed binds
-    nothing to.
+    asset IDs. Since 2.0.17 a reseed merges per action: a live action stays on its task unless
+    the seed binds the same action of the same app there, so actions an analyst attached in the ES
+    UI survive, and so does a live binding the run could not resolve (apply change with no id,
+    say).
+- **Rebind** (`--rebind`, 2.0.17): reads the live plan and, for each action bound by its SOAR id
+  (ES 8.8), writes the id SOAR has now for the same action name (the action's `type`) in the same
+  app (its `app_id`). It changes nothing else: no description, search, task id, status or used
+  flag, and it adds or removes no action. It reports every id it changes (old -> new) and writes
+  nothing when all are current. An action bound to an app id SOAR no longer has fails its row:
+  that needs `--reseed-plan`.
 - **Investigation type** (step 5): Mission Control `v1/investigationtypes`, read first. It is
   created with the plan, or the plan is added to the type's `response_template_ids` with every
   other plan kept.
@@ -128,10 +155,21 @@ right: the setting goes off last (**Apply-on-approval: turn it off last**).
   `enabled["PatchBot - Active Exploitation of Known Vulnerability - Rule+TA-patchbot"] = null`
   and `settings[...].preferred_response_template_id = <plan>`; every other detection is kept.
 - **Connectors** (step 8): `es_ai_settings/ai_triage_connectors`, one entry per app (PatchBot,
-  Perimeter Firewall), keyed by its SOAR app ID. The script sets `is_ai_triage_enabled = true`, every action of the app to true in
-  `actions_ai_triage_status` and to `{"prompt": {"required": true}}` in `actions_policy` (the UI's
-  "Ask for approval"), and `default_asset_id` to the asset. Other connectors are untouched.
-  Installing an app on SOAR adds it to this list on its own, with the agent off.
+  Perimeter Firewall), keyed by its SOAR app ID. The script sets `is_ai_triage_enabled = true`,
+  every action of the app to `{"prompt": {"required": true}}` in `actions_policy` (the UI's "Ask
+  for approval"), and `default_asset_id` to the asset. Since 2.0.17 it turns on for the agent
+  (`actions_ai_triage_status`) only the plan's four actions (block ip; patch servers, get change
+  status, apply change), and only where the action has no value yet: an action switched off by
+  hand stays off, and scan toolchain, unblock ip and test connectivity are left as they are. Other
+  connectors are untouched. Installing an app on SOAR adds it to this list on its own, with the
+  agent off.
+- **Verify** (step 9, read-only; 2.0.17): the detection; each of the plan's four actions bound to
+  the app SOAR has now and, on ES 8.8, to an action id SOAR has now for it (a stale id fails with
+  "run rebind"); the opt-in; and both connectors (app and asset on SOAR, every action on "Ask for
+  approval", the plan's actions on for the agent). What it cannot read is reported **not
+  checked**, never passed: the action ids through the ES pairing proxy, and everything on SOAR
+  when there is no SOAR at all. The summary counts those rows apart ("N NOT CHECKED ... not a
+  pass").
 
 ## R3. By hand in Splunk Web
 
@@ -163,10 +201,11 @@ right: the setting goes off last (**Apply-on-approval: turn it off last**).
 7. **AI SOC analyst**: Configure > AI > AI SOC analyst > Detections. Set the filter "AI triage
    status" to All, then use the rule's pencil: Agent triage On, response plan Exploited
    Vulnerability Response Plan.
-8. **Connectors**: Configure > AI > AI SOC analyst > Connectors > PatchBot. Enable it, tick its
-   five actions (apply change is new in the connector 1.1.0), set each to **Ask for approval**, and
-   set the default asset `patchbot`. Then the same for Perimeter Firewall: its three actions,
-   default asset `perimeter_firewall`.
+8. **Connectors**: Configure > AI > AI SOC analyst > Connectors > PatchBot. Enable it, tick the
+   plan's three actions (patch servers, get change status, apply change), set every action to
+   **Ask for approval**, and set the default asset `patchbot`. Then the same for Perimeter
+   Firewall: tick block ip, every action on **Ask for approval**, default asset
+   `perimeter_firewall`.
 
 ## R4. Permissions
 
@@ -217,8 +256,8 @@ server is already fixed.
 2. **AI SOC analyst**: the finding's AI Analysis appears (True Positive - Suspicious Activity).
    **Start investigation** on the finding opens the investigation with the Exploited Vulnerability
    Response Plan.
-3. **Denied operator**: in the investigation's **Security Assistant** (the orb at the right edge of
-   the investigation page), ask *"Using PatchBot, patch servers for CVE-2021-41773 as ravi.patel.
+3. **Denied operator**: in the investigation's **Security Assistant** (the sparkle icon at the right
+   edge of the investigation page), ask *"Using PatchBot, patch servers for CVE-2021-41773 as ravi.patel.
    Reason: <investigation id> active exploitation"*. The assistant prepares **PatchBot - patch
    servers** and shows it for approval (step 8). Before **Run action**, check that
    `investigation_id` holds the ES-000nn ID (the resolve needs it) and fill `requested_by`: the
@@ -229,10 +268,9 @@ server is already fixed.
    web-prod-01 and web-prod-02). Within a minute or so the investigation carries the note
    **PatchBot: progress** (2.0.8): 2 of 4 servers verified, web-prod-01 and web-prod-02 not
    verified yet, and the standard and normal changes. Its status does not change.
-5. **Change Board**: a Change Approver (`sam.ortiz`) signs in at `<box>/login/duo` and approves
-   the normal change. The HOTP passcode comes from the AI Trust Console's Passcodes page (Change
-   approvers). Get it first: Duo must come back within 5 minutes of **Continue with Duo**, or the
-   sign-in fails with `state_mismatch`. The approval only records the decision (2.0.15, with
+5. **Change Board**: a Change Approver (`sam.ortiz`) approves the normal change on the Change
+   Board, signing in from the PseudoCo Assistant landing page with **Sign in with Duo**. The
+   approval only records the decision (2.0.15, with
    `PATCHBOT_APPLY_ON_APPROVAL=false`): nothing is patched yet, and the Change Board shows the
    change as "approved, waiting for Splunk SOAR to apply it". *"Using PatchBot, get change status
    for CHG-..."* reports the change approved with both servers still open.
@@ -254,16 +292,19 @@ server is already fixed.
    carries the note **PatchBot: verified fix** naming the changes and the four servers. On ES 8.8
    ES shows the note's title as its first line.
 
-To see what the resolve step would do without writing (add `verified_servers`,
-`scope_count` and `verified_count` below the scope to see the progress note instead):
+To see what the resolve step would do without writing, and whether it takes the investigation
+for PatchBot's (`resolve_check`; 2.0.17), run this (add `verified_servers`, `scope_count` and
+`verified_count` to see the progress note instead):
 
 ```spl
 | makeresults | eval investigation_id="<ES-000nn>", cve="CVE-2021-41773", estate_owner="pseudoco", servers=split("web-dev-01,web-stg-01,web-prod-01,web-prod-02", ",") | patchbotresolve dry_run=true | table resolve_*
 ```
 
 Run the resolve search's own SPL (without the final `| patchbotresolve`) to see which
-investigations are ready. A row missing there usually means a server has no `verify_patch` call
-with `check_cve_gone = confident` newer than its last open report.
+investigations are ready. A row missing there usually means a server has no confident
+`verify_patch` call or `patch_installed` event newer than its last open report, or the
+investigation's newest automation event is older than the estate's latest reset. The Change
+Chain's **Resolve status** table (admins) lists the rows the command failed on.
 
 ## Verified live (2026-11-20)
 
@@ -288,29 +329,53 @@ Not exercised live yet: 2.0.2 setting an investigation's findings in the run tha
 standalone finding by its finding ID, and whether ES 8.8 lists the SOAR actions under a finding's
 **Recommended actions**.
 
-## Not run live yet (2.0.15)
+## Upgrading a stack to 2.0.17
 
-2.0.15 was built and tested offline only. Still to see on a stack:
+For a stack already set up with 2.0.15 or 2.0.16. Do it in this order, because a connector install
+gives every SOAR action a new id and an ES 8.8 plan runs its actions by id:
 
-- **apply change** against a PatchBot box with the apply route. The action follows the route as
-  PatchBot built it (`POST /api/patchbot/automation/changes/{change_id}/apply`, PseudoCoAssistant
-  branch `feat/patchbot-apply-change`, `docs/patchbot-automation-api.md`): 200 with per-server
-  outcomes, 409 with the change's status, 403, 404 and 422. It is tested against a stub that
-  answers with PatchBot's own texts, not against a box.
-- The order in **Apply-on-approval: turn it off last**, and test connectivity reading "apply on
-  approval off" after the restart.
-- R5 steps 5 and 6 as written above: the Security Assistant preparing **apply change**, and the
-  approval task showing both actions under Respond on ES 8.8.
-- The PatchBot connector upgrade from 1.0.1 to 1.1.0 on SOAR: whether SOAR keeps the app id and the
-  existing app_action ids. Until that is seen, read the ids again after the upgrade and re-run
-  steps 5 and 8 (below).
-- The MCP Toolchain view opening by its address while staying off the Dashboards page of other
-  apps.
+1. **TA.** Install `TA-patchbot-2.0.17.tgz` over the installed version (Apps > Install app from
+   file > Upgrade app). The three 1.x rules (Vulnerability Remediation Required, Restricted Tool
+   Attempt, Production Patch Without Approval) turn off with it unless `local/savedsearches.conf`
+   enables them: the labs do not use them. The exploitation rule and the resolve search keep the
+   state step 6 gave them.
+2. **Connectors.** Install the PatchBot connector 1.1.1 and the Perimeter Firewall connector 1.0.1:
+   `python3 tools/postdeploy.py --soar-only --soar-url ... --patchbot-url ... --soar-smoke-test`,
+   or SOAR > Apps > Install App with `soar_apps/patchbot.tgz` and
+   `soar_apps/perimeter_firewall.tgz`. The assets are kept. From here until step 3 the plan's
+   actions point at ids SOAR no longer has.
+3. **Rebind.** `python3 tools/postdeploy.py --stack ... --soar-url ... --rebind` (a SOAR
+   credential, or `--soar-action-ids` read after step 2 through the ES pairing proxy). It
+   rewrites only the plan actions' SOAR action ids and lists each old -> new; nothing else in the
+   plan changes. The capture's `stack_setup.py --yes rebind` does the same through the signed-in
+   tabs.
+4. **Verify.** The rebind run ends with verify; or `python3 tools/postdeploy.py --stack ...
+   --soar-url ... --es-only` (which also leaves the live plan as it is) or `stack_setup.py verify`.
+   It must show the four plan actions on "action id ... of ...", both connectors on "Ask for
+   approval", and no "not checked" row.
+
+5. **Resolve check (once per stack).** 2.0.17's resolve step writes only to PatchBot's own
+   investigations, and the record's field names it reads are not verified live. Run the dry run
+   in R5 against the room's investigation and read `resolve_check`: `ours` (the type or the
+   finding's rule names PatchBot) or `type_unknown` (neither field is on the record; the row goes
+   ahead and `resolve_detail` lists the record's field names) both resolve. `not_ours` on the
+   room's own investigation means the record names its type or rule in a form the TA does not
+   expect: Lab 6 would not resolve, so report `resolve_detail` before the workshop.
+
+Plan text a release changes reaches a stack only through `--reseed-plan`, which replaces every
+hand edit on the live plan (after a backup). Without it, edit the tasks in the ES UI. Do not
+reseed a live workshop plan that was edited by hand unless you mean to. 2.0.17 changes the plan
+text in five places: the description says "Agentic SOC"; **Review denied and refused calls** has
+the guide's authority wording; the Remediate task asks for both change IDs (no run_id); the
+searches match `src="203.0.113.*"`; the Verify search counts a confident `patch_installed`, and the
+Close search leaves the MCP Scanner's events out.
 
 ## Upgrading a stack to 2.0.15
 
 For a stack already set up with an earlier 2.0.x (2.0.8 for example). Every post-deploy step is
-idempotent, so re-running one that has nothing to change is safe.
+idempotent, so re-running one that has nothing to change is safe. Since 2.0.17 step 5 leaves a
+live plan as it is unless `--reseed-plan` is passed, and after a connector install `--rebind`
+refreshes the action ids (**Upgrading a stack to 2.0.17**).
 
 1. **Box: the new build, setting still on.** Deploy the PatchBot build with the apply route and
    leave `PATCHBOT_APPLY_ON_APPROVAL` on (its default) for now: approvals keep patching by
@@ -324,10 +389,11 @@ idempotent, so re-running one that has nothing to change is safe.
    `soar_apps/patchbot.tgz` over 1.0.1 and keeps the asset, or do it by hand (SOAR > Apps > Install
    App). A stack set up before 2.0.14 gets the Perimeter Firewall app and its `perimeter_firewall`
    asset in the same run. The smoke test's message still ends with "apply on approval ON" here.
-4. **Plan, step 5.** Re-run `python3 tools/postdeploy.py --stack ... --es-only`, with a SOAR
-   credential or with `--soar-action-ids "block ip=<id>,patch servers=<id>,get change
-   status=<id>,apply change=<id>"` read after step 3. It rewrites the plan: the Review task's two
-   paragraphs, the approval task's new description and its two actions. The report must not say
+4. **Plan, step 5.** Re-run `python3 tools/postdeploy.py --stack ... --es-only --reseed-plan`,
+   with a SOAR credential or with `--soar-action-ids "block ip=<id>,patch servers=<id>,get change
+   status=<id>,apply change=<id>"` read after step 3. It backs up the live plan and rewrites it:
+   the Review task's two paragraphs, the approval task's new description and its two actions
+   (apply change is a new binding, which `--rebind` cannot add). The report must not say
    "no SOAR action id" or "action not offered by the PatchBot app" (the second means SOAR still
    runs the connector 1.0.1).
 5. **Connectors, step 8** (same run): PatchBot shows "Ask for approval" on five actions, apply
@@ -385,11 +451,14 @@ nothing was deleted, so each place is easy to bring back:
 | Findings of **PatchBot - Unsafe MCP Server Connected - Rule** | The rule ships disabled. An upgrade from 2.0.14 or earlier turns it off unless `local/savedsearches.conf` enables it | ES > Content management > enable the rule |
 | The HTTP 409 and scan toolchain sentences of the plan task **Review denied and refused calls** | Gone from the plan text since 2.0.13; 2.0.15 shortens the task to two short paragraphs. Step 5 writes it | Restore the description in `default/data/response_plans/patchbot_exploited_vulnerability.json` and re-run step 5 |
 | "run PatchBot -> scan toolchain" in the exploitation finding's next steps, and scan toolchain among its recommended actions | Gone from `default/savedsearches.conf` | Restore both lines of the rule |
+| The Agent Tool Calls panel "Cisco AI Defense verdicts" (2.0.17; the guide never names Cisco AI Defense) | The view **MCP Toolchain**, below the two scanner panels | Move the panel and its search back to `patchbot_tool_calls.xml` |
+| MCP Scanner events in the Change Chain and in the plan's Close search (2.0.17) | Left out with `NOT sourcetype="pseudoco:patchbot:mcp_scan"` | Remove that term |
 
 Still there, on purpose: the PatchBot connector's **scan toolchain** action (step 8 still puts it
-on "Ask for approval" with the connector's other actions, so the Security Assistant can run it
-when asked), the `toolchain` block and the "Toolchain: ... compensated by ..." note in a patch
-servers result, the macro `patchbot_mcp_scan` and the `mcp_scan` sourcetype.
+on "Ask for approval" with the connector's other actions; since 2.0.17 it no longer turns it on
+for the agent), the macro `patchbot_mcp_scan` and the `mcp_scan` sourcetype. A patch servers
+result carries the `toolchain` block only while the box still sends it; the connector does not
+need it.
 
 ## Rollback
 

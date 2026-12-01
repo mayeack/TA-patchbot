@@ -23,9 +23,19 @@ tools/es-premier-runbook.md.
   7. AI SOC analyst opt-in               the detection, preferred plan set
   8. Guided Response connectors          PatchBot and Perimeter Firewall on "Ask
                                          for approval"
-  9. verify (read-only)
+  9. verify (read-only)                 the detection, the plan's four actions bound
+                                         to ids SOAR has now, the opt-in, both
+                                         connectors; what cannot be read is "not
+                                         checked", never passed
 
 Every step is idempotent and reports OK, SKIP or FAIL. Run --dry-run first.
+
+Step 5 never replaces a live plan by accident (2.0.17): when the stack has one,
+it is saved to a backup file (mode 0600, in --plan-backup-dir, default the
+folder of --out or the current folder) and left as it is. --reseed-plan
+replaces it with the seed (after the same backup). After a connector install,
+which gives every SOAR action a new id, run --rebind: it rewrites only the
+plan actions' SOAR action ids and then verifies.
 
 Secrets come from the environment only (never argv) and are printed by their
 last 4 characters at most:
@@ -37,13 +47,16 @@ last 4 characters at most:
 Usage:
   export SPLUNK_ADMIN_PASSWORD=... SOAR_AUTH_TOKEN=...
   export PATCHBOT_ACCESS_KEY=... PATCHBOT_AUTOMATION_TOKEN=...
-  python3 tools/postdeploy.py --stack https://prd-shw-0ac567cc25243a.splunkcloud.com \\
-      --soar-url https://prd-shw-d070e3c77d469c.soar.splunkcloud.com \\
+  python3 tools/postdeploy.py --stack https://<stack>.splunkcloud.com \\
+      --soar-url https://<soar>.soar.splunkcloud.com \\
       --patchbot-url https://pseudocoassistant.com --out stack.json --dry-run
 
   --soar-only   steps 4 only (no splunkd needed)
   --es-only     steps 5-9 only (binds through the ES pairing proxy when no
                 SOAR credential is given)
+  --rebind      after a connector install: rewrite only the plan actions' SOAR
+                action ids, then verify (no other step runs)
+  --reseed-plan replace a live plan with the seed (it is backed up first)
 
 splunkd's management port must be reachable from where this runs (on Splunk
 Cloud: the search-api IP allowlist). Where it is not, do steps 1-3 and 5-8 in
@@ -68,7 +81,10 @@ import postdeploy_steps as steps  # noqa: E402
 def summary(rep):
     counts = dict((status, sum(1 for s, _, _ in rep.rows if s == status)) for status in ('OK', 'SKIP', 'FAIL'))
     print('\n' + '=' * 72)
-    print('SUMMARY: {} ok, {} skipped, {} failed'.format(counts['OK'], counts['SKIP'], counts['FAIL']))
+    unchecked = rep.not_checked()
+    print('SUMMARY: {} ok, {} skipped, {} failed{}'.format(
+        counts['OK'], counts['SKIP'], counts['FAIL'],
+        '; {} NOT CHECKED (no SOAR session or credential): not a pass'.format(unchecked) if unchecked else ''))
     for status, step, detail in rep.rows:
         if status != 'OK':
             print('  {}: {}{}'.format(status, step, ' - ' + detail if detail else ''))
@@ -103,6 +119,14 @@ def parse_args(argv):
                    help='SOAR app_action ids for the plan on ES 8.8 when SOAR is reached through the ES pairing '
                         'proxy, which does not return them: "block ip=<id>,patch servers=<id>,get change '
                         'status=<id>,apply change=<id>"')
+    p.add_argument('--reseed-plan', action='store_true',
+                   help='replace a live response plan with the seed (backed up first); without it a live plan is '
+                        'backed up and left as it is')
+    p.add_argument('--rebind', action='store_true',
+                   help='only rewrite the plan actions\' SOAR action ids to the ones SOAR has now (after a connector '
+                        'install), then verify')
+    p.add_argument('--plan-backup-dir', help='where step 5 saves the live plan (default: the folder of --out, or '
+                                             'the current folder)')
     p.add_argument('--out', help='write the HEC URL and token to this file (mode 0600)')
     p.add_argument('--dry-run', action='store_true', help='print every write instead of making it')
     return p.parse_args(argv)
@@ -112,7 +136,11 @@ def main(argv=None, env=None):
     args = parse_args(argv if argv is not None else sys.argv[1:])
     env = os.environ if env is None else env
     rep = steps.Reporter(echo=print)
-    print('Mode    : {}'.format('DRY RUN' if args.dry_run else 'apply'))
+    print('Mode    : {}{}'.format('DRY RUN' if args.dry_run else 'apply', ', rebind only' if args.rebind else ''))
+    if args.rebind and args.soar_only:
+        print('ERROR: --rebind writes the plan in ES; it cannot run with --soar-only.', file=sys.stderr)
+        return 2
+    backup_dir = args.plan_backup_dir or (os.path.dirname(os.path.abspath(args.out)) if args.out else os.getcwd())
 
     splunkd = acs = None
     host = stack = None
@@ -163,7 +191,7 @@ def main(argv=None, env=None):
     print('-' * 72)
 
     out = {}
-    if splunkd is not None and not args.es_only:
+    if splunkd is not None and not args.es_only and not args.rebind:
         if args.skip_index_hec:
             rep.skip('1-2. index and HEC token', '--skip-index-hec')
         else:
@@ -177,7 +205,7 @@ def main(argv=None, env=None):
         rep.skip('4. SOAR apps and assets', 'no SOAR: pass --soar-url with $SOAR_AUTH_TOKEN')
     else:
         for spec in steps.SOAR_APPS:
-            if not args.es_only and soar.can_write:
+            if not (args.es_only or args.rebind) and soar.can_write:
                 app = steps.step_soar_app(soar, rep, spec=spec)
                 asset = steps.step_soar_asset(soar, rep, app, args.patchbot_url, env.get('PATCHBOT_ACCESS_KEY'),
                                               env.get('PATCHBOT_AUTOMATION_TOKEN'), not args.patchbot_insecure,
@@ -198,9 +226,14 @@ def main(argv=None, env=None):
     app, asset, actions = soar_apps[steps.SOAR_APP_NAME]
     others = dict((name, triple) for name, triple in soar_apps.items() if name != steps.SOAR_APP_NAME)
 
-    if splunkd is not None and not args.soar_only:
-        template_id = steps.step_plan(splunkd, rep, app, asset, actions,
-                                      action_ids=steps.parse_action_ids(args.soar_action_ids), others=others)
+    action_ids = steps.parse_action_ids(args.soar_action_ids)
+    if splunkd is not None and args.rebind:
+        steps.step_rebind(splunkd, rep, soar_apps, action_ids=action_ids)
+        if not args.dry_run:
+            steps.step_verify(splunkd, rep, app, apps=soar_apps, soar_seen=soar is not None)
+    elif splunkd is not None and not args.soar_only:
+        template_id = steps.step_plan(splunkd, rep, app, asset, actions, action_ids=action_ids, others=others,
+                                      reseed=args.reseed_plan, backup_dir=backup_dir)
         if template_id:
             steps.step_investigation_type(splunkd, rep, template_id)
         steps.step_enable_searches(splunkd, rep)
@@ -210,7 +243,7 @@ def main(argv=None, env=None):
             spec_app, spec_asset, _ = soar_apps[spec['name']]
             steps.step_connector_approval(splunkd, rep, spec_app, spec_asset, spec=spec)
         if not args.dry_run:
-            steps.step_verify(splunkd, rep, app)
+            steps.step_verify(splunkd, rep, app, apps=soar_apps, soar_seen=soar is not None)
 
     failures = summary(rep)
     if out.get('hec_token'):

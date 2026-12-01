@@ -15,11 +15,19 @@ verified_count and verified_at for the note. bin/patchbot_es.py does the work;
 this file only adapts splunklib to its transport and adds the result fields:
 
   resolve_status  resolved | already_resolved | reopened | progress_noted |
-                  progress_unchanged | dry_run | not_found | no_target |
-                  failed | skipped_limit
+                  progress_unchanged | dry_run | not_ours | not_found |
+                  no_target | failed | skipped_limit
   resolve_detail  what happened, in one line
   resolve_target  the investigation or finding ID written to
   resolve_http    the HTTP status of the last write (or read)
+  resolve_check   ours | type_unknown | not_ours: whether the ES record is
+                  PatchBot's (2.0.17; type_unknown goes ahead and its detail
+                  names the record's fields, never their values)
+
+Every row is also logged to $SPLUNK_HOME/var/log/splunk/patchbotresolve.log
+(status, target, HTTP status, check and a one-line detail), which Splunk
+indexes into _internal; the Change Chain dashboard's "Resolve status" table
+reads it (2.0.17). Each ES call times out after REQUEST_TIMEOUT seconds.
 
 Writes go to splunkd on the search's own session key (searchinfo), through the
 ES public API in the missioncontrol namespace; nothing else is contacted, and
@@ -54,6 +62,7 @@ import splunklib.binding as binding  # noqa: E402
 import patchbot_es as es  # noqa: E402
 
 LOG_NAME = 'patchbotresolve'
+REQUEST_TIMEOUT = 30       # seconds per ES call (2.0.17): a hung call ends as resolve_http 0, never blocks the next run
 LABEL_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9 ,._()/-]{0,99}$')
 
 
@@ -84,7 +93,8 @@ class SplunklibTransport(object):
 
     def __init__(self, splunkd_uri, session_key):
         parts = urlsplit(splunkd_uri)
-        self.context = binding.Context(scheme=parts.scheme, host=parts.hostname, port=parts.port,
+        self.context = binding.Context(handler=binding.handler(timeout=REQUEST_TIMEOUT),
+                                       scheme=parts.scheme, host=parts.hostname, port=parts.port,
                                        token=session_key, owner='nobody', app=es.APP_NAME)
 
     @staticmethod
@@ -110,6 +120,14 @@ class SplunklibTransport(object):
             return exc.status, self._text(getattr(exc, 'body', ''))
         except Exception as exc:  # network, TLS: reported on the row, never raised
             return 0, type(exc).__name__
+
+
+def log_line(result, dry_run):
+    """One key=value line per row; the detail is one line, double quotes replaced, at most 300 characters."""
+    detail = ' '.join(str(result.get('resolve_detail') or '').split()).replace('"', "'")[:300]
+    return 'patchbotresolve status={} target={} http={} check={} dry_run={} detail="{}"'.format(
+        result.get('resolve_status') or '-', result.get('resolve_target') or '-', result.get('resolve_http') or '-',
+        result.get('resolve_check') or '-', dry_run, detail)
 
 
 @Configuration(distributed=False)
@@ -139,9 +157,7 @@ class PatchbotResolveCommand(StreamingCommand):
             result = es.resolve_row(transport, record, status=self.set_status,
                                     disposition=self.set_disposition, dry_run=bool(self.dry_run))
             written += 1
-            LOGGER.info('patchbotresolve status=%s target=%s http=%s dry_run=%s',
-                        result.get('resolve_status'), result.get('resolve_target'),
-                        result.get('resolve_http'), bool(self.dry_run))
+            LOGGER.info(log_line(result, bool(self.dry_run)))
             record.update(result)
             yield record
 

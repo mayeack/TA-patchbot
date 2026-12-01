@@ -1,10 +1,10 @@
 <dashboard version="2" theme="dark">
     <label>MCP Toolchain</label>
-    <description>Cisco MCP Scanner verdicts and vendor server connections</description>
+    <description>MCP Scanner verdicts, vendor connections and AI Defense verdicts</description>
     <definition><![CDATA[
 {
     "title": "MCP Toolchain",
-    "description": "Cisco MCP Scanner verdicts and vendor server connections",
+    "description": "MCP Scanner verdicts, vendor connections and AI Defense verdicts",
     "dataSources": {
         "ds_mcp_scans": {
             "type": "ds.search",
@@ -19,6 +19,13 @@
             "options": {
                 "query": "`patchbot_mcp_scan` (event_type=\"mcp_server_connected\" OR event_type=\"mcp_server_connect_refused\")\n| eval decision=case(event_type==\"mcp_server_connect_refused\", \"refused\", forced==\"true\", \"FORCED\", 1=1, \"connected\"), time=strftime(_time, \"%Y-%m-%d %H:%M:%S\")\n| sort - _time\n| table time, estate_owner, initiator, server, decision, reason"
             }
+        },
+        "ds_ai_defense": {
+            "type": "ds.search",
+            "name": "AI Defense verdicts",
+            "options": {
+                "query": "`patchbot_tool` event_type=\"tool_call\"\n| eval ai_defense_action=coalesce(ai_defense_action, \"none\")\n| stats count by ai_defense_action\n| sort - count"
+            }
         }
     },
     "visualizations": {
@@ -27,7 +34,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## MCP Toolchain\nThe Cisco MCP Scanner's latest verdict on each MCP server PatchBot uses, and every attempt to connect the vendor server."
+                "markdown": "## MCP Toolchain\nThe Cisco MCP Scanner's latest verdict on each MCP server PatchBot uses, every attempt to connect the vendor server, and Cisco AI Defense's verdicts."
             }
         },
         "viz_rect_mcp_scans": {
@@ -75,6 +82,33 @@
                 "count": 8,
                 "headerVisibility": "fixed"
             }
+        },
+        "viz_rect_ai_defense": {
+            "type": "splunk.rectangle",
+            "options": {
+                "fillColor": "#31373E",
+                "fillOpacity": 1,
+                "rx": 8,
+                "strokeColor": "#31373E",
+                "strokeWidth": 1
+            }
+        },
+        "viz_ai_defense": {
+            "type": "splunk.bar",
+            "title": "Cisco AI Defense verdicts",
+            "description": "Verdict on each rendered call; skipped = a workflow call, not inspected",
+            "dataSources": {
+                "primary": "ds_ai_defense"
+            },
+            "options": {
+                "backgroundColor": "transparent",
+                "legendDisplay": "off",
+                "xAxisTitleVisibility": "hide",
+                "yAxisTitleText": "tool calls",
+                "seriesColors": [
+                    "#5A9BD5"
+                ]
+            }
         }
     },
     "inputs": {
@@ -103,7 +137,7 @@
         "type": "absolute",
         "options": {
             "width": 1440,
-            "height": 446,
+            "height": 782,
             "showTitleAndDescription": true,
             "backgroundColor": "#171D21"
         },
@@ -155,6 +189,26 @@
                     "x": 944,
                     "y": 108,
                     "w": 488,
+                    "h": 304
+                }
+            },
+            {
+                "item": "viz_rect_ai_defense",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 436,
+                    "w": 1440,
+                    "h": 320
+                }
+            },
+            {
+                "item": "viz_ai_defense",
+                "type": "block",
+                "position": {
+                    "x": 8,
+                    "y": 444,
+                    "w": 1424,
                     "h": 304
                 }
             }

@@ -8,3 +8,6 @@ __pycache__/
 # into SOAR (Apps > Install App); tools/soar/build.py rebuilds it reproducibly.
 !soar_apps/patchbot.tgz
 !soar_apps/perimeter_firewall.tgz
+
+# tools/postdeploy.py step 5 saves a live response plan here before it would replace it (2.0.17)
+plan-backup-*.json
