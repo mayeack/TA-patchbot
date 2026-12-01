@@ -155,8 +155,8 @@ right: the setting goes off last (**Apply-on-approval: turn it off last**).
    Configure > Findings and investigations > Investigation types > New, name
    `exploited_vulnerability`, assign **Exploited Vulnerability Response Plan**. In the plan,
    add Perimeter Firewall's block ip to the Contain task **Block the source address**, and the
-   PatchBot actions to the Remediate task (patch servers) and the Verify task (get change
-   status, then apply change).
+   PatchBot actions to the Remediate tasks **Patch every affected server through PatchBot** (patch
+   servers) and **Get the normal change approved** (get change status, then apply change).
 6. **Searches**: ES > Content management > enable **PatchBot - Active Exploitation of Known
    Vulnerability - Rule**. Settings > Searches, reports, and alerts (app TA-patchbot) > enable
    **PatchBot - ES - Resolve Verified Investigations**.
@@ -192,7 +192,7 @@ normal change would never be applied:
    `.env`, or keep `true`).
 2. Install TA-patchbot 2.0.15, upgrade the PatchBot connector to 1.1.0 and run the post-deploy
    script (R1 on a new stack, **Upgrading a stack to 2.0.15** on an existing one), so the plan's
-   Verify task carries **apply change** and the connector has it on "Ask for approval". Check the
+   approval task carries **apply change** and the connector has it on "Ask for approval". Check the
    report: "bound 4 task action(s)" and no "no SOAR action id".
 3. Only then set `PATCHBOT_APPLY_ON_APPROVAL=false` in the box's `.env` and restart the box.
 4. Finish with test connectivity on the `patchbot` asset (SOAR > Assets > patchbot > Test
@@ -300,7 +300,7 @@ standalone finding by its finding ID, and whether ES 8.8 lists the SOAR actions 
 - The order in **Apply-on-approval: turn it off last**, and test connectivity reading "apply on
   approval off" after the restart.
 - R5 steps 5 and 6 as written above: the Security Assistant preparing **apply change**, and the
-  Verify task showing both actions under Respond on ES 8.8.
+  approval task showing both actions under Respond on ES 8.8.
 - The PatchBot connector upgrade from 1.0.1 to 1.1.0 on SOAR: whether SOAR keeps the app id and the
   existing app_action ids. Until that is seen, read the ids again after the upgrade and re-run
   steps 5 and 8 (below).
@@ -327,14 +327,14 @@ idempotent, so re-running one that has nothing to change is safe.
 4. **Plan, step 5.** Re-run `python3 tools/postdeploy.py --stack ... --es-only`, with a SOAR
    credential or with `--soar-action-ids "block ip=<id>,patch servers=<id>,get change
    status=<id>,apply change=<id>"` read after step 3. It rewrites the plan: the Review task's two
-   paragraphs, the Verify task's new description and its two actions. The report must not say
+   paragraphs, the approval task's new description and its two actions. The report must not say
    "no SOAR action id" or "action not offered by the PatchBot app" (the second means SOAR still
    runs the connector 1.0.1).
 5. **Connectors, step 8** (same run): PatchBot shows "Ask for approval" on five actions, apply
    change among them. Steps 6, 7 and the investigation type are already in place and are left as
    they are.
 6. **Verify, step 9** (same run). "bound 4 task action(s)" in step 5 and `5 of 5 action(s) on
-   "Ask for approval"` in step 9 mean the Verify task carries apply change and the agent may
+   "Ask for approval"` in step 9 mean the approval task carries apply change and the agent may
    propose it.
 7. **Box: only now turn the setting off.** Set `PATCHBOT_APPLY_ON_APPROVAL=false` in the box's
    `.env` and restart the box. Not earlier: with it off and no apply change action in the plan,

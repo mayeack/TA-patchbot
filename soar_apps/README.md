@@ -31,7 +31,7 @@ automation API (`docs/patchbot-automation-api.md` in the DemoBot repository).
 The Change Board's approval only records the decision. Splunk SOAR then tells PatchBot to apply
 the approved change, so the hand-off runs Change Board -> Enterprise Security -> PatchBot and never
 from the Change Board straight to PatchBot (the two will likely be different applications). In the
-response plan's Verify task **Get the production change approved**, get change status reads the
+response plan's approval task **Get the normal change approved** (the last Remediate task), get change status reads the
 approval and apply change patches under it. PatchBot acts for the change's requester of record,
 the operator who opened it through patch servers, and looks that user's role up again.
 
@@ -93,7 +93,7 @@ would never be applied:
 
 1. Deploy the PatchBot build with the setting still on.
 2. Install TA-patchbot 2.0.15, upgrade this connector to 1.1.0 and re-run the post-deploy script,
-   so the plan's Verify task carries apply change.
+   so the plan's approval task carries apply change.
 3. Only then set `PATCHBOT_APPLY_ON_APPROVAL=false` and restart the box.
 4. Run test connectivity: it must end with "apply on approval off: an approved normal change
    waits for apply change". (`GET /health` reports `apply_on_approval`; a box that does not report

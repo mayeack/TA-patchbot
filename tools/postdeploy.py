@@ -14,8 +14,8 @@ tools/es-premier-runbook.md.
      perimeter_firewall                  and automation token
   5. Exploited Vulnerability Response    KV mc_response_templates: Contain's block
      Plan + investigation type           task bound to Perimeter Firewall, Remediate
-     exploited_vulnerability             (patch servers) and Verify (get change
-                                         status, then apply change) to PatchBot;
+     exploited_vulnerability             (patch servers; the approval task: get
+                                         change status, then apply change) to PatchBot;
                                          the type carries the plan
   6. enable the detection and the        PatchBot - Active Exploitation of Known
      resolve search                      Vulnerability - Rule, PatchBot - ES -
