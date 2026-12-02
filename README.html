@@ -54,7 +54,7 @@ th { background: var(--thead); font-weight: 620; }
 <main>
 <h1 id="ta-patchbot">TA-patchbot</h1>
 <p><strong>Splunk Technology Add-on for PseudoCo Assistant's PatchBot</strong></p>
-<p>Version: 2.0.17<br />
+<p>Version: 2.0.18<br />
 Author: Splunk AI Governance Team<br />
 License: Apache 2.0</p>
 <hr />
@@ -137,8 +137,8 @@ $SPLUNK_HOME/bin/splunk restart
 </code></pre>
 <p>Splunk Cloud Platform (private app; ACS vets the package with AppInspect
 first and asks for your splunk.com credentials):</p>
-<pre><code class="language-bash">bash package.sh                       # writes ../TA-patchbot-2.0.17.tgz
-acs apps install private --acs-legal-ack=Y --app-package ../TA-patchbot-2.0.17.tgz
+<pre><code class="language-bash">bash package.sh                       # writes ../TA-patchbot-2.0.18.tgz
+acs apps install private --acs-legal-ack=Y --app-package ../TA-patchbot-2.0.18.tgz
 </code></pre>
 <h3 id="2-create-the-index-and-a-hec-token">2. Create the index and a HEC token</h3>
 <p>The app cannot create an index on Splunk Cloud, so both are provisioning
@@ -488,7 +488,7 @@ the same time range input. To bring it back, add it to
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-&lt;version&gt;.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.17.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.18.tgz --included-tags cloud
 </code></pre>
 <p><code>tools/</code>, its tests and <code>soar_apps/</code> are never in the TA package. The
 connector tests run the real urllib transport against a fake PatchBot
@@ -503,6 +503,13 @@ SOAR apps and assets. Mission Control answers <code>DELETE</code> on an investig
 with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV record
 (<code>mc_incident_types</code>) by hand if needed.</p>
 <h2 id="changelog">Changelog</h2>
+<h3 id="v2018-2026-12-01">v2.0.18 (2026-12-01)</h3>
+<p>Change Chain: the Finding ID, Change ID and Investigation ID inputs start as
+<code>*</code> again. 2.0.17 started them empty, and Dashboard Studio leaves an empty
+text input's token unset, so with nothing typed every panel waited ("Set
+token value to render visualization") instead of showing the latest
+remediation in the time range. The search already reads <code>*</code> as nothing typed;
+the header now says so. Nothing else changes.</p>
 <h3 id="v2017-2026-11-30">v2.0.17 (2026-11-30)</h3>
 <p>The decisions D-05 A, D-06 A (TA part) and S-02 A of the Agentic Patch Ops
 end-to-end review, and the contract of PseudoCo Assistant 4.27.0.</p>
