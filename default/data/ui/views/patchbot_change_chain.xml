@@ -51,7 +51,7 @@
             "options": {
                 "fontColor": "#FFFFFF",
                 "backgroundColor": "transparent",
-                "markdown": "## Change Chain\nType a finding, change or investigation ID to replay that remediation. With none typed, the latest one in the time range shows."
+                "markdown": "## Change Chain\nType a finding, change or investigation ID to replay that remediation. With * in every box, the latest one in the time range shows."
             }
         },
         "viz_rect_checklist": {
@@ -178,7 +178,7 @@
             "title": "Finding ID (PB-<owner>-<cve>)",
             "options": {
                 "token": "finding_id",
-                "defaultValue": ""
+                "defaultValue": "*"
             }
         },
         "input_change": {
@@ -186,7 +186,7 @@
             "title": "Change ID (CHG-...)",
             "options": {
                 "token": "change_id",
-                "defaultValue": ""
+                "defaultValue": "*"
             }
         },
         "input_investigation": {
@@ -194,7 +194,7 @@
             "title": "Investigation ID (ES-...)",
             "options": {
                 "token": "investigation_id",
-                "defaultValue": ""
+                "defaultValue": "*"
             }
         }
     },

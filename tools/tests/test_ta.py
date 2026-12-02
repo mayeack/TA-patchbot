@@ -545,11 +545,12 @@ class DashboardTests(unittest.TestCase):
 
     def test_change_chain_seeds_the_latest_remediation(self):
         # 2.0.11: with no ID typed the chain is the newest remediation in the time range: the events of the latest
-        # investigation_id or, on an event without one, change_id. 2.0.17: the inputs start empty (a typed ID was
-        # appended to the word "none"), and "*" also means nothing typed.
+        # investigation_id or, on an event without one, change_id. 2.0.17: "*" means nothing typed. 2.0.18: the inputs
+        # start as "*", because Dashboard Studio leaves an empty text input's token unset and every panel then waits
+        # ("Set token value to render visualization"); 2.0.16's "none" had a typed ID appended to it.
         d = studio('patchbot_change_chain')[1]
         for control in ('input_finding', 'input_change', 'input_investigation'):
-            self.assertEqual(d['inputs'][control]['options']['defaultValue'], '')
+            self.assertEqual(d['inputs'][control]['options']['defaultValue'], '*')
         q = d['dataSources']['ds_chain']['options']['query']
         sub = q[q.index('[ search'):q.index('| fields search ]')]
         for needle in ('t_f=trim($finding_id|s$), t_c=trim($change_id|s$), t_i=trim($investigation_id|s$)',
@@ -565,7 +566,7 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(q.count('$%s|s$' % token), 1, token)
             self.assertEqual(q.count('$%s' % token), 1, token)
         self.assertNotIn('"none"', q)
-        self.assertIn('With none typed, the latest one in the time range shows.',
+        self.assertIn('With * in every box, the latest one in the time range shows.',
                       d['visualizations']['viz_header']['options']['markdown'])
 
     def test_change_chain_is_one_investigation(self):

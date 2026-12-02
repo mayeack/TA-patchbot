@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 2.0.17  
+Version: 2.0.18  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -61,8 +61,8 @@ Splunk Cloud Platform (private app; ACS vets the package with AppInspect
 first and asks for your splunk.com credentials):
 
 ```bash
-bash package.sh                       # writes ../TA-patchbot-2.0.17.tgz
-acs apps install private --acs-legal-ack=Y --app-package ../TA-patchbot-2.0.17.tgz
+bash package.sh                       # writes ../TA-patchbot-2.0.18.tgz
+acs apps install private --acs-legal-ack=Y --app-package ../TA-patchbot-2.0.18.tgz
 ```
 
 ### 2. Create the index and a HEC token
@@ -346,7 +346,7 @@ python3 -I -m unittest discover -s tools/tests     # conf, SPL, dashboard, resol
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-<version>.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.17.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.18.tgz --included-tags cloud
 ```
 
 `tools/`, its tests and `soar_apps/` are never in the TA package. The
@@ -365,6 +365,15 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 (`mc_incident_types`) by hand if needed.
 
 ## Changelog
+
+### v2.0.18 (2026-12-01)
+
+Change Chain: the Finding ID, Change ID and Investigation ID inputs start as
+`*` again. 2.0.17 started them empty, and Dashboard Studio leaves an empty
+text input's token unset, so with nothing typed every panel waited ("Set
+token value to render visualization") instead of showing the latest
+remediation in the time range. The search already reads `*` as nothing typed;
+the header now says so. Nothing else changes.
 
 ### v2.0.17 (2026-11-30)
 
