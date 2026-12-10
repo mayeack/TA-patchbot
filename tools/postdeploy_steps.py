@@ -89,7 +89,7 @@ FIREWALL_APP_NAME = 'Perimeter Firewall'
 FIREWALL_ASSET_NAME = 'perimeter_firewall'
 FIREWALL_ACTIONS = ('test connectivity', 'block ip', 'unblock ip')
 # The SOAR apps this TA installs, PatchBot first. Both run on the PseudoCo Assistant box, so both assets take the
-# same base_url, access key and automation token.
+# same base_url and access key; the firewall asset's automation token can differ (asset_automation_token).
 PATCHBOT_SPEC = {'key': 'patchbot', 'name': SOAR_APP_NAME, 'asset': SOAR_ASSET_NAME, 'src': SOAR_APP_SRC,
                  'tgz': SOAR_APP_TGZ, 'actions': SOAR_ACTIONS, 'tags': ['patchbot', 'workshop'],
                  'about': ('PatchBot automation API on {} (TA-patchbot 2.0, Splunk-first Agentic Patch Ops). '
@@ -568,7 +568,12 @@ def step_soar_app(soar, rep, label=None, spec=PATCHBOT_SPEC):
                         '--soar-url with $SOAR_AUTH_TOKEN'.format('v{} found, v{} wanted'.format(
                             app.get('app_version'), wanted) if app else 'not installed', soar.name, spec['key']))
         return app
-    result, error = soar.install_app(soar_app_tgz(spec))
+    try:
+        package = soar_app_tgz(spec)
+    except ValueError as exc:            # build.IncompleteSource: no .tgz and a partial source folder
+        rep.fail(label, str(exc))
+        return app
+    result, error = soar.install_app(package)
     if soar.dry_run:
         rep.ok(label, 'dry-run: would {} v{}'.format('update to' if app else 'install', wanted))
         return app or {'id': None, 'name': spec['name'], 'app_version': wanted}
@@ -578,6 +583,17 @@ def step_soar_app(soar, rep, label=None, spec=PATCHBOT_SPEC):
     app = soar.find_one('app', spec['name']) or {'id': (result or {}).get('id'), 'name': spec['name']}
     rep.ok(label, 'installed v{} (id {})'.format(wanted, app.get('id')))
     return app
+
+
+def asset_automation_token(env, spec=PATCHBOT_SPEC):
+    """The automation token for one SOAR asset. The firewall asset takes the box's
+    PERIMETER_AUTOMATION_TOKEN when it is set (PseudoCo Assistant 4.27.0: once set,
+    the PatchBot token no longer opens the firewall), else PATCHBOT_AUTOMATION_TOKEN,
+    which the box's firewall routes accept while it has no token of its own."""
+    token = env.get('PATCHBOT_AUTOMATION_TOKEN')
+    if spec['key'] == 'perimeter_firewall':
+        return env.get('PERIMETER_AUTOMATION_TOKEN') or token
+    return token
 
 
 def asset_record(app, base_url, access_key, automation_token, verify_ssl, spec=PATCHBOT_SPEC):

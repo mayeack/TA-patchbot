@@ -503,6 +503,24 @@ SOAR apps and assets. Mission Control answers <code>DELETE</code> on an investig
 with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV record
 (<code>mc_incident_types</code>) by hand if needed.</p>
 <h2 id="changelog">Changelog</h2>
+<h3 id="tooling-after-v2018-2026-12-09">Tooling after v2.0.18 (2026-12-09)</h3>
+<p><code>tools/</code> and the docs only: no Splunk content changes, so the TA stays 2.0.18
+and nothing needs reinstalling. The fixes for the three findings of the review
+of the pinned copy in template 1253's repo:</p>
+<ul>
+<li>FIXED: <code>tools/postdeploy.py</code> gives the <code>perimeter_firewall</code> asset the box's
+  <code>PERIMETER_AUTOMATION_TOKEN</code> when it is set, and <code>PATCHBOT_AUTOMATION_TOKEN</code>
+  otherwise. Before, it always wrote the PatchBot token, which a box with its
+  own firewall token refuses, so block ip failed.</li>
+<li>FIXED: <code>--out</code> writes the HEC token into a new owner-only (0600) file that
+  then replaces the old one. Before, an existing <code>--out</code> file that others could
+  read kept its mode until after the token was written.</li>
+<li>FIXED: <code>tools/soar/build.py</code> never builds from a source folder that lacks a
+  file its manifest names (<code>main_module</code>, <code>logo</code>, <code>logo_dark</code>). It leaves the
+  committed <code>.tgz</code> as it is and exits 1, and <code>postdeploy.py</code> fails step 4
+  instead of uploading such a package. Before, a copy of the tooling with only
+  the app JSON overwrote both working archives with packages SOAR cannot run.</li>
+</ul>
 <h3 id="v2018-2026-12-01">v2.0.18 (2026-12-01)</h3>
 <p>Change Chain: the Finding ID, Change ID and Investigation ID inputs start as
 <code>*</code> again. 2.0.17 started them empty, and Dashboard Studio leaves an empty

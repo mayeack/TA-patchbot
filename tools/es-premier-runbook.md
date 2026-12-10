@@ -40,6 +40,8 @@ ships disabled since 2.0.15 and no step enables it: see **Out of sight since 2.0
 - **The PatchBot box** runs the DemoBot build with the automation API
   (`docs/patchbot-automation-api.md`) and has:
   - `PATCHBOT_AUTOMATION_TOKEN`: a long random value. Without it the automation routes answer 503.
+  - Optionally `PERIMETER_AUTOMATION_TOKEN`, the perimeter firewall's own token (PseudoCo
+    Assistant 4.27.0). While it is unset the firewall takes `PATCHBOT_AUTOMATION_TOKEN`.
   - `PATCHBOT_AUTOMATION_OWNER`: the shared estate, default `pseudoco`.
   - `PATCHBOT_HEC_URL` = `https://http-inputs-<stack>.splunkcloud.com:443/services/collector/event`,
     `PATCHBOT_HEC_TOKEN` (step 2) and `PATCHBOT_HEC_INDEX = patchbot`.
@@ -65,6 +67,7 @@ export SPLUNK_ACS_TOKEN='...'               # optional: steps 1-2 through ACS
 export SOAR_AUTH_TOKEN='...'                # ph-auth-token of a SOAR admin (or SOAR_PASSWORD + --soar-username)
 export PATCHBOT_ACCESS_KEY='...'            # the room access key
 export PATCHBOT_AUTOMATION_TOKEN='...'      # the box's PATCHBOT_AUTOMATION_TOKEN
+export PERIMETER_AUTOMATION_TOKEN='...'     # only if the box sets one: the perimeter_firewall asset's token
 ```
 
 ```bash

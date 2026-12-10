@@ -226,7 +226,8 @@ fields are cleaned, never refused, as in PatchBot 1.1.1.
 ## Install it
 
 `tools/postdeploy.py` installs both over the SOAR REST API, creates the `patchbot` and
-`perimeter_firewall` assets from `$PATCHBOT_ACCESS_KEY` and `$PATCHBOT_AUTOMATION_TOKEN`, and puts
+`perimeter_firewall` assets from `$PATCHBOT_ACCESS_KEY` and `$PATCHBOT_AUTOMATION_TOKEN` (the
+firewall asset takes `$PERIMETER_AUTOMATION_TOKEN` instead when it is set), and puts
 both connectors on "Ask for approval" in the AI SOC analyst (`tools/es-premier-runbook.md`). To do
 it by hand in SOAR: Apps > Install App > `patchbot.tgz`, then Configure New Asset `patchbot` and run
 Test Connectivity; then the same for `perimeter_firewall.tgz` and the asset `perimeter_firewall`.
