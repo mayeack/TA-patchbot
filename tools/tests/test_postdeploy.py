@@ -805,5 +805,96 @@ class PostdeployTests(unittest.TestCase):
         self.assertEqual(record['default_asset_id'], '35')
 
 
+    def test_the_firewall_asset_takes_its_own_token_when_the_box_has_one(self):
+        fake = FakeStack(mc_version='6.5.1')
+        code, output = run_main(fake, *ARGS, env={'PERIMETER_AUTOMATION_TOKEN': 'perimeter-0005'})
+        self.assertEqual(fake.asset_configs['perimeter_firewall']['automation_token'], 'perimeter-0005')
+        self.assertEqual(fake.asset_configs['patchbot']['automation_token'], SECRETS['PATCHBOT_AUTOMATION_TOKEN'])
+        self.assertNotIn('perimeter-0005', output)
+        self.assertIn('...0005', output)
+        # unset or empty: the firewall asset falls back to the PatchBot token, which the box then accepts
+        for env in ({}, {'PERIMETER_AUTOMATION_TOKEN': ''}):
+            self.assertEqual(steps.asset_automation_token(dict(SECRETS, **env), steps.FIREWALL_SPEC),
+                             SECRETS['PATCHBOT_AUTOMATION_TOKEN'])
+        self.assertEqual(steps.asset_automation_token(dict(SECRETS, PERIMETER_AUTOMATION_TOKEN='p'),
+                                                      steps.PATCHBOT_SPEC), SECRETS['PATCHBOT_AUTOMATION_TOKEN'])
+
+    def test_out_file_is_owner_only_before_the_token_is_written(self):
+        folder = tempfile.mkdtemp(prefix='patchbot-out-')
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        path = os.path.join(folder, 'stack.json')
+        with open(path, 'w') as handle:
+            handle.write('old')
+        os.chmod(path, 0o644)
+        modes = []
+        real_dump = json.dump
+
+        def dump(data, handle, **kwargs):
+            modes.append(stat.S_IMODE(os.fstat(handle.fileno()).st_mode))
+            return real_dump(data, handle, **kwargs)
+
+        with mock.patch.object(postdeploy.json, 'dump', dump):
+            postdeploy.write_out(path, {'hec_token': 'hec-0006'})
+        self.assertEqual(modes, [0o600], 'the token is only written into an owner-only file')
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        with open(path) as handle:
+            self.assertEqual(json.load(handle), {'hec_token': 'hec-0006'})
+        self.assertEqual(os.listdir(folder), ['stack.json'], 'no temporary file is left behind')
+        # a failed write leaves the old file and no temporary file
+        with mock.patch.object(postdeploy.json, 'dump', side_effect=RuntimeError('disk full')):
+            with self.assertRaises(RuntimeError):
+                postdeploy.write_out(path, {'hec_token': 'hec-0007'})
+        self.assertEqual(os.listdir(folder), ['stack.json'])
+        with open(path) as handle:
+            self.assertEqual(json.load(handle), {'hec_token': 'hec-0006'})
+
+    def test_a_partial_connector_folder_is_never_built_or_uploaded(self):
+        """A copy of the tooling with only the app JSON (a pinned snapshot) must not
+        overwrite the committed .tgz with a package that has no main_module."""
+        import importlib.util
+        module_spec = importlib.util.spec_from_file_location('soar_build_partial',
+                                                             os.path.join(TOOLS, 'soar', 'build.py'))
+        build = importlib.util.module_from_spec(module_spec)
+        module_spec.loader.exec_module(build)
+        folder = tempfile.mkdtemp(prefix='patchbot-partial-')
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        for spec in steps.SOAR_APPS:
+            os.makedirs(os.path.join(folder, spec['key']))
+            shutil.copy(os.path.join(spec['src'], spec['key'] + '.json'), os.path.join(folder, spec['key']))
+            shutil.copy(spec['tgz'], os.path.join(folder, spec['key'] + '.tgz'))
+        # the real source folders build
+        self.assertEqual(build.missing_files(steps.PATCHBOT_SPEC['src']), [])
+        self.assertEqual(build.missing_files(steps.FIREWALL_SPEC['src']), [])
+        # a partial one is refused, and build.py leaves the committed .tgz as it is
+        with self.assertRaises(build.IncompleteSource) as caught:
+            build.build_tgz(os.path.join(folder, 'patchbot'))
+        self.assertIn('patchbot_connector.py', str(caught.exception))
+        before = {}
+        for spec in steps.SOAR_APPS:
+            with open(os.path.join(folder, spec['key'] + '.tgz'), 'rb') as handle:
+                before[spec['key']] = handle.read()
+        out = io.StringIO()
+        with mock.patch.object(build, 'app_paths', lambda name: (os.path.join(folder, name),
+                                                                  os.path.join(folder, name + '.tgz'))), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(build.main([]), 1)
+            self.assertEqual(build.main(['--check']), 1)
+        self.assertEqual(out.getvalue().count('not built: '), 4, out.getvalue())
+        for key, data in before.items():
+            with open(os.path.join(folder, key + '.tgz'), 'rb') as handle:
+                self.assertEqual(handle.read(), data, '{}.tgz was overwritten'.format(key))
+        # postdeploy: with no .tgz and a partial folder, step 4 fails instead of uploading a broken package
+        os.unlink(os.path.join(folder, 'patchbot.tgz'))
+        spec = dict(steps.PATCHBOT_SPEC, src=os.path.join(folder, 'patchbot'),
+                    tgz=os.path.join(folder, 'patchbot.tgz'))
+        soar = mock.Mock(can_write=True, dry_run=False)
+        soar.find_one.return_value = None
+        rep = steps.Reporter()
+        steps.step_soar_app(soar, rep, spec=spec)
+        soar.install_app.assert_not_called()
+        self.assertEqual(rep.rows[-1][0], 'FAIL')
+        self.assertIn('patchbot_connector.py', rep.rows[-1][2])
+
+
 if __name__ == '__main__':
     unittest.main()

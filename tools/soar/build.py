@@ -7,6 +7,10 @@ TA package, and neither is soar_apps/).
     python3 tools/soar/build.py            # soar_apps/<app>/ -> soar_apps/<app>.tgz, for every app
     python3 tools/soar/build.py --check    # exit 1 if a committed .tgz is stale
 
+A source folder that lacks a file its manifest names (main_module, logo,
+logo_dark) is never built: the committed .tgz is left as it is and the exit
+code is 1.
+
 The apps: patchbot (the PatchBot connector) and perimeter_firewall (the
 Perimeter Firewall connector, the Contain task's block ip).
 
@@ -78,7 +82,25 @@ def members(src_dir=APP_SRC):
     return out
 
 
+class IncompleteSource(ValueError):
+    """The source folder lacks a file its manifest names: building it would give a
+    package SOAR installs but cannot run, so nothing is built."""
+
+
+def missing_files(src_dir=APP_SRC):
+    """Files the manifest names (main_module, logo, logo_dark) that src_dir does
+    not hold. A copy of the tooling with only the app JSON, such as a pinned
+    snapshot, has them all missing."""
+    data = manifest(src_dir)
+    named = [data.get(key) for key in ('main_module', 'logo', 'logo_dark')]
+    return sorted(set(f for f in named if f and not os.path.isfile(os.path.join(src_dir, f))))
+
+
 def build_tgz(src_dir=APP_SRC):
+    missing = missing_files(src_dir)
+    if missing:
+        raise IncompleteSource('soar_apps/{}/ is missing {}: not building a package without them (use the '
+                               'committed .tgz)'.format(os.path.basename(src_dir.rstrip('/')), ', '.join(missing)))
     top = os.path.basename(src_dir.rstrip('/'))
     mtime = _mtime(src_dir)
     raw = io.BytesIO()
@@ -109,8 +131,14 @@ def main(argv):
     stale = 0
     for name in APPS:
         src, tgz = app_paths(name)
-        data = build_tgz(src)
         rel = os.path.relpath(tgz, REPO)
+        try:
+            data = build_tgz(src)
+        except IncompleteSource as exc:
+            # Never overwrite a working committed .tgz with a package built from a partial folder.
+            print('not built: {}; {} is left as it is'.format(exc, rel))
+            stale += 1
+            continue
         version = manifest(src).get('app_version')
         if '--check' in argv:
             current = open(tgz, 'rb').read() if os.path.exists(tgz) else b''

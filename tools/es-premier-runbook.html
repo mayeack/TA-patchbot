@@ -153,6 +153,8 @@ ships disabled since 2.0.15 and no step enables it: see <strong>Out of sight sin
 <li><strong>The PatchBot box</strong> runs the DemoBot build with the automation API
   (<code>docs/patchbot-automation-api.md</code>) and has:</li>
 <li><code>PATCHBOT_AUTOMATION_TOKEN</code>: a long random value. Without it the automation routes answer 503.</li>
+<li>Optionally <code>PERIMETER_AUTOMATION_TOKEN</code>, the perimeter firewall's own token (PseudoCo
+    Assistant 4.27.0). While it is unset the firewall takes <code>PATCHBOT_AUTOMATION_TOKEN</code>.</li>
 <li><code>PATCHBOT_AUTOMATION_OWNER</code>: the shared estate, default <code>pseudoco</code>.</li>
 <li><code>PATCHBOT_HEC_URL</code> = <code>https://http-inputs-&lt;stack&gt;.splunkcloud.com:443/services/collector/event</code>,
     <code>PATCHBOT_HEC_TOKEN</code> (step 2) and <code>PATCHBOT_HEC_INDEX = patchbot</code>.</li>
@@ -176,6 +178,7 @@ export SPLUNK_ACS_TOKEN='...'               # optional: steps 1-2 through ACS
 export SOAR_AUTH_TOKEN='...'                # ph-auth-token of a SOAR admin (or SOAR_PASSWORD + --soar-username)
 export PATCHBOT_ACCESS_KEY='...'            # the room access key
 export PATCHBOT_AUTOMATION_TOKEN='...'      # the box's PATCHBOT_AUTOMATION_TOKEN
+export PERIMETER_AUTOMATION_TOKEN='...'     # only if the box sets one: the perimeter_firewall asset's token
 </code></pre>
 <pre><code class="language-bash">python3 tools/postdeploy.py --stack https://&lt;stack&gt;.splunkcloud.com --soar-url https://&lt;soar&gt;.soar.splunkcloud.com --patchbot-url https://pseudocoassistant.com --out patchbot-stack.json --soar-smoke-test --dry-run
 </code></pre>

@@ -366,6 +366,25 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 
 ## Changelog
 
+### Tooling after v2.0.18 (2026-12-09)
+
+`tools/` and the docs only: no Splunk content changes, so the TA stays 2.0.18
+and nothing needs reinstalling. The fixes for the three findings of the review
+of the pinned copy in template 1253's repo:
+
+- FIXED: `tools/postdeploy.py` gives the `perimeter_firewall` asset the box's
+  `PERIMETER_AUTOMATION_TOKEN` when it is set, and `PATCHBOT_AUTOMATION_TOKEN`
+  otherwise. Before, it always wrote the PatchBot token, which a box with its
+  own firewall token refuses, so block ip failed.
+- FIXED: `--out` writes the HEC token into a new owner-only (0600) file that
+  then replaces the old one. Before, an existing `--out` file that others could
+  read kept its mode until after the token was written.
+- FIXED: `tools/soar/build.py` never builds from a source folder that lacks a
+  file its manifest names (`main_module`, `logo`, `logo_dark`). It leaves the
+  committed `.tgz` as it is and exits 1, and `postdeploy.py` fails step 4
+  instead of uploading such a package. Before, a copy of the tooling with only
+  the app JSON overwrote both working archives with packages SOAR cannot run.
+
 ### v2.0.18 (2026-12-01)
 
 Change Chain: the Finding ID, Change ID and Investigation ID inputs start as

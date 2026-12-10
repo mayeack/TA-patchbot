@@ -42,7 +42,9 @@ last 4 characters at most:
   SPLUNK_ADMIN_PASSWORD (with --username) or SPLUNK_TOKEN   splunkd :8089
   SPLUNK_ACS_TOKEN                                         steps 1-2 (optional)
   SOAR_AUTH_TOKEN, or SOAR_PASSWORD with --soar-username   step 4
-  PATCHBOT_ACCESS_KEY, PATCHBOT_AUTOMATION_TOKEN           the SOAR asset
+  PATCHBOT_ACCESS_KEY, PATCHBOT_AUTOMATION_TOKEN           the SOAR assets
+  PERIMETER_AUTOMATION_TOKEN (optional)                    the perimeter_firewall asset, when
+                                                           the box sets its own firewall token
 
 Usage:
   export SPLUNK_ADMIN_PASSWORD=... SOAR_AUTH_TOKEN=...
@@ -70,6 +72,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -93,10 +96,20 @@ def summary(rep):
 
 
 def write_out(path, data):
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, 'w') as handle:
-        json.dump(data, handle, indent=2)
-    os.chmod(path, 0o600)
+    """Write the HEC URL and token to path, mode 0600. The secret goes into a new
+    file only the owner can read (mkstemp makes it 0600), which then replaces path:
+    an existing path that others can read, or hold open, never sees the token."""
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix='.' + os.path.basename(path) + '.', dir=folder)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, 'w') as handle:
+            json.dump(data, handle, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 def parse_args(argv):
@@ -208,7 +221,7 @@ def main(argv=None, env=None):
             if not (args.es_only or args.rebind) and soar.can_write:
                 app = steps.step_soar_app(soar, rep, spec=spec)
                 asset = steps.step_soar_asset(soar, rep, app, args.patchbot_url, env.get('PATCHBOT_ACCESS_KEY'),
-                                              env.get('PATCHBOT_AUTOMATION_TOKEN'), not args.patchbot_insecure,
+                                              steps.asset_automation_token(env, spec), not args.patchbot_insecure,
                                               spec=spec)
                 if args.soar_smoke_test:
                     steps.step_soar_smoke(soar, rep, app, asset, label='4. SOAR smoke test {}'.format(spec['name']))

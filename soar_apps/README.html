@@ -330,7 +330,8 @@ network, no host name), and a <code>$</code> token in it and a redirect are refu
 fields are cleaned, never refused, as in PatchBot 1.1.1.</p>
 <h2 id="install-it">Install it</h2>
 <p><code>tools/postdeploy.py</code> installs both over the SOAR REST API, creates the <code>patchbot</code> and
-<code>perimeter_firewall</code> assets from <code>$PATCHBOT_ACCESS_KEY</code> and <code>$PATCHBOT_AUTOMATION_TOKEN</code>, and puts
+<code>perimeter_firewall</code> assets from <code>$PATCHBOT_ACCESS_KEY</code> and <code>$PATCHBOT_AUTOMATION_TOKEN</code> (the
+firewall asset takes <code>$PERIMETER_AUTOMATION_TOKEN</code> instead when it is set), and puts
 both connectors on "Ask for approval" in the AI SOC analyst (<code>tools/es-premier-runbook.md</code>). To do
 it by hand in SOAR: Apps &gt; Install App &gt; <code>patchbot.tgz</code>, then Configure New Asset <code>patchbot</code> and run
 Test Connectivity; then the same for <code>perimeter_firewall.tgz</code> and the asset <code>perimeter_firewall</code>.</p>
