@@ -22,6 +22,9 @@ output before a run that writes.
 | 7 | AI SOC analyst on for the detection, with the plan as its preferred plan | `es_ai_settings` `ai_triage_detections` | Configure > AI > AI SOC analyst > Detections |
 | 8 | PatchBot and Perimeter Firewall connectors on "Ask for approval", default assets `patchbot` and `perimeter_firewall` | `es_ai_settings` `ai_triage_connectors` | Configure > AI > AI SOC analyst > Connectors |
 | 9 | Verify: the detection, the plan's four actions bound to ids SOAR has now, the opt-in, both connectors | read-only | R5 |
+| 10 | Asset list: `[identity_manager://patchbot_assets]` on, and merged by ES (web-prod-01 priority critical) (2.0.19) | read-only | see R3 |
+| 11 | ES's own risk factor **Critical Priority Destination** on (dest_priority critical, x1.5; applies to every detection) (2.0.19) | ES risk factor endpoint | Security content > Risk factors |
+| 12 | Asset correlation covers `stash`, so finding and risk events get the server fields in search and step 11's factor matches (2.0.19) | read-only | Configure > All configurations > Data > Assets and identities > Correlation setup |
 | After a connector install | Rebind: only the plan actions' SOAR action ids (2.0.17) | `--rebind` | **Upgrading a stack to 2.0.17** |
 | Last | On the box: `PATCHBOT_APPLY_ON_APPROVAL=false`, then restart, then test connectivity (2.0.15) | no: the script never touches the box | **Apply-on-approval: turn it off last** |
 
@@ -83,7 +86,7 @@ leaves it as it is (R2).
 Useful switches:
 
 - `--soar-only` runs step 4 and needs no splunkd.
-- `--es-only` runs steps 5-9. With no SOAR credential it finds the PatchBot app and asset through
+- `--es-only` runs steps 5-12. With no SOAR credential it finds the PatchBot app and asset through
   the ES pairing proxy, read-only, to bind the plan.
 - `--reseed-plan` replaces a live plan with the seed (2.0.17). Without it, step 5 on a stack that
   already has the plan saves the live record to `plan-backup-patchbot_exploited_vulnerability-<UTC
@@ -173,6 +176,28 @@ right: the setting goes off last (**Apply-on-approval: turn it off last**).
   checked**, never passed: the action ids through the ES pairing proxy, and everything on SOAR
   when there is no SOAR at all. The summary counts those rows apart ("N NOT CHECKED ... not a
   pass").
+- **Asset list** (step 10, read-only; 2.0.19): the TA registers `lookups/patchbot_assets.csv`
+  (PatchBot's eight servers: priority, owner team, business unit, category) as an ES asset list
+  in `default/inputs.conf`. The step checks the input is on, then runs
+  `| inputlookup asset_lookup_by_str where nt_host="web-prod-01"` and passes on priority
+  `critical`. ES merges asset lists about five minutes after install, so an empty answer is **not
+  checked** ("not merged yet"); run `--es-only` again. Another priority fails: an asset list that
+  ranks above `patchbot_assets` overrides it. With the list merged, the Lab 1 finding on
+  web-prod-01 opens at Urgency **Critical** (severity critical x priority critical) instead of
+  High.
+- **Risk factor** (step 11; 2.0.19, decision D-03 B of the server inventory review): turns on ES's
+  own **Critical Priority Destination** (ES ships it off: dest_priority critical, mult 1.5)
+  through ES's risk factor endpoint, which also reloads the factors into the Risk data model. Risk
+  on a critical server then counts 1.5 times toward risk totals and the entity risk score. It is
+  the one step that changes a record TA-patchbot does not own: it applies to every detection on
+  the stack. Already on: OK, nothing written.
+- **Asset correlation** (step 12, read-only; 2.0.19): findings and risk events are sourcetype
+  `stash`, and the server fields on them in search (dest_priority, dest_owner, dest_bunit,
+  dest_category) come from ES's asset correlation lookup on `stash`. The finding page itself lists
+  only the host; Asset Center, from the menu next to it, shows the server's record. Step 11's factor needs it
+  too: it matches `dest_priority` on the risk event, which only asset correlation provides.
+  Urgency does not need it (Mission Control reads the asset store itself). When it is off for
+  `stash` the step fails and names the setting; it changes nothing.
 
 ## R3. By hand in Splunk Web
 
@@ -209,6 +234,13 @@ right: the setting goes off last (**Apply-on-approval: turn it off last**).
    **Ask for approval**, and set the default asset `patchbot`. Then the same for Perimeter
    Firewall: tick block ip, every action on **Ask for approval**, default asset
    `perimeter_firewall`.
+10. **Asset list** (2.0.19): nothing to do by hand; the TA registers it. Check it in Search:
+    `| inputlookup asset_lookup_by_str where nt_host="web-prod-01"` gives priority `critical`
+    (about five minutes after install).
+11. **Risk factor** (2.0.19): Security content > Risk factors > **Critical Priority
+    Destination** > turn it on. Leave its condition and value (x1.5) as they are.
+12. **Asset correlation** (2.0.19): Configure > All configurations > Data > Assets and identities > Correlation setup: asset correlation on
+    for all sourcetypes, or selectively with `stash` included.
 
 ## R4. Permissions
 

@@ -285,6 +285,16 @@ The contract is unchanged in TA-patchbot 2.0.15: PatchBot sends these events as 
 | `scan_is_safe`, `scan_current`, `forced`, `reason` | on connection events: whether the last scan was clean and still matches the catalogue, whether the Demo Control forced the connection, and why it was refused |
 | `vendor_poisoned` | on `mcp_server_catalogue_changed`: the MCP Demo Control (archived lab) |
 
+## Server inventory (TA-patchbot 2.0.19)
+
+TA-patchbot's ES asset list, `lookups/patchbot_assets.csv`, keys PatchBot's servers on `nt_host`.
+ES matches it against the `dest` PatchBot sends, so:
+
+- `dest` is the bare host name as the estate names it (`web-prod-01`), on every sourcetype that carries it.
+- A server added to or renamed in the estate (`backend/patchbot/estate.py`) needs its row in the CSV first, or ES has no priority for it and its findings open at High. `tools/tests/test_ta.py` pins the eight servers.
+- Priority rule: internet-facing production servers and crown jewels (the database and the domain controller) `critical`, other production `high`, staging `medium`, development `low`.
+- The list is static. `exposure_updated` does not change a server's priority or category, and `publicly_exposed` and `dest_env` stay PatchBot's: the detection reads them from the scanner report, not from the asset list.
+
 ## Not sent to Splunk: the Controls sentinel probe (4.27.0)
 
 When a changing tool's verdict names no PatchBot control, PseudoCo Assistant 4.27.0 checks that the

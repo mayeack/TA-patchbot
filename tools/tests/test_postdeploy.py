@@ -73,6 +73,11 @@ class FakeStack(object):
         self.asset_configs = {}
         self.id_shift = 0              # a connector install gives every SOAR action a new id (2.0.17: rebind)
         self.plan_read_code = None     # answer the live plan read with this status instead (2.0.17)
+        # 2.0.19: the server inventory, ES's Critical Priority Destination factor, asset correlation
+        self.asset_input = True        # [identity_manager://patchbot_assets] is registered
+        self.asset_priority = 'critical'   # what ES's merged asset list gives web-prod-01; None: not merged yet
+        self.factor_disabled = '1'     # ES ships Critical Priority Destination off
+        self.correlation = ['default']     # props stanzas carrying ES's dest asset lookup (SA-IdentityManagement)
 
     def __call__(self, context, url, method='GET', body=None, headers=None, timeout=120):
         parts = urllib.parse.urlsplit(url)
@@ -162,6 +167,28 @@ class FakeStack(object):
                 return 200, '{}'
             return 200, entry({'disabled': self.searches.get(name, {}).get('disabled', '1'),
                                'action.notable.param.investigation_type': 'exploited_vulnerability'})
+        if path == '/servicesNS/nobody/TA-patchbot/data/inputs/identity_manager/patchbot_assets':
+            return (200, entry({'url': 'lookup://patchbot_assets', 'target': 'asset', 'disabled': False})
+                    ) if self.asset_input else (404, '{}')
+        if path == '/services/search/jobs/export' and method == 'GET':
+            if self.asset_priority is None:
+                return 200, json.dumps({'preview': False, 'lastrow': True}) + '\n'
+            return 200, json.dumps({'preview': False, 'offset': 0, 'result': {
+                'nt_host': 'web-prod-01', 'priority': self.asset_priority, 'owner': 'web-platform',
+                'bunit': 'pseudoco-commerce', 'category': ['web', 'production', 'internet_facing']}}) + '\n'
+        if path == '/servicesNS/nobody/SA-ThreatIntelligence/alerts/risk_factors/Critical Priority Destination':
+            if method == 'POST':
+                self.factor_disabled = form.get('disabled', self.factor_disabled)
+                return 200, '{}'
+            return 200, entry({'disabled': self.factor_disabled, 'condition_type': 'basic', 'operation_group': 'mult',
+                               'value': '1.5', 'conditions': json.dumps([{
+                                   'comparator': 'equal', 'field': 'dest_priority', 'value': 'critical',
+                                   'value_type': 'value'}])})
+        if path == '/servicesNS/nobody/SA-IdentityManagement/data/props/lookups' and method == 'GET':
+            return 200, json.dumps({'entry': [{
+                'name': '{} : LOOKUP-zu-asset_lookup_by_str-dest'.format(stanza),
+                'acl': {'app': 'SA-IdentityManagement'}, 'content': {'stanza': stanza, 'disabled': False}}
+                for stanza in self.correlation]})
         if path == MC + '/configs/conf-es_ai_settings/ai_triage_detections':
             if method == 'POST':
                 self.triage = form
@@ -719,7 +746,7 @@ class PostdeployTests(unittest.TestCase):
         self.assertEqual(output.count("[SKIP] 9. verify plan action"), 4)
         self.assertIn("not checked: bound to action id 2794 on \"Patch every affected server through PatchBot\"; "
                       "SOAR's action ids were not read", output)
-        self.assertIn('4 NOT CHECKED (no SOAR session or credential): not a pass', output)
+        self.assertIn('4 NOT CHECKED (listed below): not a pass', output)
 
     def test_step_8_turns_on_only_the_plan_actions_and_keeps_a_hand_set_off(self):
         """2.0.17 (SO-14): the agent gets the four plan actions, and an action switched off by hand stays off.
@@ -894,6 +921,97 @@ class PostdeployTests(unittest.TestCase):
         soar.install_app.assert_not_called()
         self.assertEqual(rep.rows[-1][0], 'FAIL')
         self.assertIn('patchbot_connector.py', rep.rows[-1][2])
+
+
+
+class ServerInventoryTests(unittest.TestCase):
+    """2.0.19: step 10 reads the asset list (registered, merged), step 11 turns on ES's Critical Priority
+    Destination risk factor (decision D-03 B), step 12 reads ES's asset correlation for stash."""
+
+    FACTOR = '/servicesNS/nobody/SA-ThreatIntelligence/alerts/risk_factors/Critical Priority Destination'
+
+    def test_full_run_checks_the_inventory_and_turns_on_the_factor(self):
+        fake = FakeStack(mc_version='6.8.0')
+        code, output = run_main(fake, *ARGS)
+        self.assertEqual(output.count('FAIL:'), 1, output)     # only the ess_analyst index row, as before
+        self.assertIn('[  OK] 10. asset list registered - lookup://patchbot_assets as asset', output)
+        self.assertIn('[  OK] 10. asset list merged - web-prod-01 priority critical, owner web-platform, '
+                      'bunit pseudoco-commerce', output)
+        self.assertIn('[  OK] 11. risk factor - turned on "Critical Priority Destination" '
+                      '(dest_priority equal critical, mult 1.5)', output)
+        self.assertIn('[  OK] 12. asset correlation - on for all sourcetypes', output)
+        self.assertEqual(fake.factor_disabled, '0')
+        posts = [c for c in fake.writes() if c[2] == self.FACTOR]
+        self.assertEqual([urllib.parse.parse_qs(c[4]) for c in posts], [{'disabled': ['0']}],
+                         'only disabled is sent: the condition and value stay ES\'s')
+        searches = [c[3].get('search') for c in fake.calls if c[2] == '/services/search/jobs/export']
+        self.assertEqual(searches, ['| inputlookup asset_lookup_by_str where nt_host="web-prod-01" | head 1 '
+                                    '| fields nt_host priority owner bunit category'])
+        self.assertFalse([c for c in fake.writes() if 'SA-IdentityManagement' in c[2] or 'identity_manager' in c[2]],
+                         'steps 10 and 12 write nothing')
+
+    def test_rerun_leaves_the_factor_alone(self):
+        fake = FakeStack(mc_version='6.8.0')
+        run_main(fake, *ARGS)
+        fake.calls[:] = []
+        code, output = run_main(fake, *ARGS)
+        self.assertIn('[  OK] 11. risk factor - "Critical Priority Destination" already on', output)
+        self.assertFalse([c for c in fake.writes() if c[2] == self.FACTOR])
+
+    def test_dry_run_reads_but_does_not_turn_on_the_factor(self):
+        fake = FakeStack(mc_version='6.8.0')
+        code, output = run_main(fake, *(ARGS + ('--dry-run',)))
+        self.assertEqual(fake.writes(), [])
+        self.assertEqual(fake.factor_disabled, '1')
+        self.assertIn('11. risk factor - dry-run: would turn on "Critical Priority Destination"', output)
+        self.assertIn('[  OK] 10. asset list merged - web-prod-01 priority critical', output)
+
+    def test_a_list_not_merged_yet_is_not_checked_not_failed(self):
+        fake = FakeStack(mc_version='6.8.0')
+        fake.asset_priority = None
+        code, output = run_main(fake, *ARGS)
+        self.assertEqual(output.count('FAIL:'), 1, output)
+        self.assertIn('10. asset list merged - not checked: not merged yet', output)
+        self.assertIn('1 NOT CHECKED (listed below): not a pass', output)
+
+    def test_another_list_ranking_above_fails(self):
+        fake = FakeStack(mc_version='6.8.0')
+        fake.asset_priority = 'medium'
+        code, output = run_main(fake, *ARGS)
+        self.assertIn('FAIL: 10. asset list merged - web-prod-01 priority medium', output)
+        self.assertIn('another asset list ranks above patchbot_assets', output)
+
+    def test_a_missing_input_fails(self):
+        fake = FakeStack(mc_version='6.8.0')
+        fake.asset_input = False
+        code, output = run_main(fake, *ARGS)
+        self.assertIn('FAIL: 10. asset list registered - HTTP 404: not found: is TA-patchbot 2.0.19 installed', output)
+        self.assertNotIn('10. asset list merged', output)
+
+    def test_correlation_off_for_stash_fails_and_names_the_setting(self):
+        fake = FakeStack(mc_version='6.8.0')
+        fake.correlation = ['pan:traffic']
+        code, output = run_main(fake, *ARGS)
+        self.assertIn('FAIL: 12. asset correlation - off for stash; on for pan:traffic', output)
+        self.assertIn('Correlation setup', output)
+        fake.correlation = []
+        code, output = run_main(fake, *ARGS)
+        self.assertIn('FAIL: 12. asset correlation - off for stash: findings get their urgency', output)
+
+    def test_correlation_on_for_stash_only_passes(self):
+        fake = FakeStack(mc_version='6.8.0')
+        fake.correlation = ['pan:traffic', 'stash']
+        code, output = run_main(fake, *ARGS)
+        self.assertIn('[  OK] 12. asset correlation - on for stash', output)
+
+    def test_search_rows_reads_one_result_per_line(self):
+        lines = '\n'.join([json.dumps({'preview': False, 'result': {'priority': ['critical', 'high']}}),
+                           '', 'not json', json.dumps({'preview': False, 'lastrow': True})])
+        splunkd = steps.Splunkd('https://stack:8089', username='u', password='p')
+        with mock.patch.object(steps, 'http_request', lambda *a, **k: (200, lines)):
+            code, rows = steps.search_rows(splunkd, '| makeresults')
+        self.assertEqual((code, rows), (200, [{'priority': ['critical', 'high']}]))
+        self.assertEqual(steps.first_value(rows[0]['priority']), 'critical')
 
 
 if __name__ == '__main__':

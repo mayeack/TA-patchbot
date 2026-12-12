@@ -15,6 +15,7 @@ R-SEC-002); the response plan has the reference shape; and the version agrees
 in app.conf, app.manifest and README.md. None of it runs SPL.
 """
 
+import csv
 import io
 import json
 import os
@@ -110,6 +111,12 @@ def parse_conf(path):
 
 def read_conf(name):
     return dict((s, dict(kv)) for s, kv in parse_conf(os.path.join(DEFAULT, name)))
+
+
+def asset_lists():
+    """The lookups ES reads as asset or identity lists: inputs.conf [identity_manager://...] url = lookup://<name>."""
+    return set(st['url'][len('lookup://'):] for name, st in read_conf('inputs.conf').items()
+               if name.startswith('identity_manager://') and st.get('url', '').startswith('lookup://'))
 
 
 def studio(view):
@@ -262,10 +269,69 @@ class ConfTests(unittest.TestCase):
 
     def test_lookup_files_exist(self):
         transforms = read_conf('transforms.conf')
-        self.assertEqual(sorted(transforms), ['patchbot_bod2604_timelines', 'patchbot_cve_catalog'])
+        self.assertEqual(sorted(transforms), ['patchbot_assets', 'patchbot_bod2604_timelines', 'patchbot_cve_catalog'])
         for name, st in transforms.items():
             self.assertEqual(st.get('case_sensitive_match'), 'false', name)
             self.assertTrue(os.path.isfile(os.path.join(REPO, 'lookups', st['filename'])), st['filename'])
+
+
+
+# ES's asset list fields, in the documented order (Format an asset or identity list as a lookup)
+ASSET_FIELDS = ['ip', 'mac', 'nt_host', 'dns', 'owner', 'priority', 'lat', 'long', 'city', 'country', 'bunit',
+                'category', 'pci_domain', 'is_expected', 'should_timesync', 'should_update', 'requires_av',
+                'cim_entity_zone']
+# PatchBot's synthetic estate (PseudoCo Assistant backend/patchbot/estate.py) and the priority rule of the server
+# inventory review (P-01): internet-facing production and crown jewels critical, other production high, staging
+# medium, development low. A host DemoBot adds or renames fails here until the CSV has its row.
+ESTATE_PRIORITY = {'web-prod-01': 'critical', 'web-prod-02': 'high', 'web-stg-01': 'medium', 'web-dev-01': 'low',
+                   'db-prod-01': 'critical', 'dc-prod-01': 'critical', 'win-prod-01': 'high', 'win-stg-01': 'medium'}
+
+
+class AssetListTests(unittest.TestCase):
+    """2.0.19: PatchBot's server inventory as an ES asset list."""
+
+    def setUp(self):
+        with io.open(os.path.join(REPO, 'lookups', 'patchbot_assets.csv'), encoding='utf-8', newline='') as handle:
+            self.rows = list(csv.reader(handle))
+
+    def test_the_csv_is_an_es_asset_list(self):
+        self.assertEqual(self.rows[0], ASSET_FIELDS)
+        body = [dict(zip(ASSET_FIELDS, r)) for r in self.rows[1:]]
+        self.assertTrue(body)
+        for row, raw in zip(body, self.rows[1:]):
+            self.assertEqual(len(raw), len(ASSET_FIELDS), raw)
+            self.assertTrue(row['nt_host'], 'every row has a key field')
+            self.assertIn(row['priority'], ('unknown', 'low', 'medium', 'high', 'critical'), row['nt_host'])
+            for flag in ('is_expected', 'should_timesync', 'should_update', 'requires_av'):
+                self.assertIn(row[flag], ('true', 'false'), (row['nt_host'], flag))
+            self.assertEqual(row['should_update'], 'true', 'every server is watched for its patches')
+            for field in ASSET_FIELDS:
+                self.assertTrue(all(len(v) <= 975 for v in row[field].split('|')), (row['nt_host'], field))
+        hosts = [r['nt_host'] for r in body]
+        self.assertEqual(len(hosts), len(set(hosts)), 'one row per server')
+
+    def test_the_inventory_is_the_estate_with_its_priorities(self):
+        body = dict((r[2], dict(zip(ASSET_FIELDS, r))) for r in self.rows[1:])
+        self.assertEqual(dict((h, r['priority']) for h, r in body.items()), ESTATE_PRIORITY)
+        self.assertIn('internet_facing', body['web-prod-01']['category'].split('|'))
+        self.assertEqual([h for h, r in body.items() if 'internet_facing' in r['category'].split('|')], ['web-prod-01'])
+        for host in ('web-dev-01', 'web-stg-01', 'web-prod-01', 'web-prod-02'):   # CVE-2021-41773's four servers
+            self.assertEqual(body[host]['owner'], 'web-platform')
+
+    def test_inputs_conf_registers_only_the_asset_list(self):
+        inputs = read_conf('inputs.conf')
+        self.assertEqual(list(inputs), ['identity_manager://patchbot_assets'])
+        st = inputs['identity_manager://patchbot_assets']
+        self.assertEqual((st['target'], st['url'], st['disabled']), ('asset', 'lookup://patchbot_assets', 'false'))
+        self.assertTrue(st['category'] and st['description'])
+        self.assertEqual(asset_lists(), {'patchbot_assets'})
+        self.assertEqual(read_conf('transforms.conf')['patchbot_assets']['filename'], 'patchbot_assets.csv')
+
+    def test_the_detection_explains_its_urgency(self):
+        st = read_conf('savedsearches.conf')['PatchBot - Active Exploitation of Known Vulnerability - Rule']
+        self.assertEqual(st['action.notable.param.severity'], 'critical')
+        self.assertIn('patchbot_assets.csv', st['description'])
+        self.assertIn('Critical on web-prod-01', st['description'])
 
 
 class SplReferenceTests(unittest.TestCase):
@@ -283,7 +349,8 @@ class SplReferenceTests(unittest.TestCase):
             for name in LOOKUP_RE.findall(spl):
                 seen.add(name)
                 self.assertIn(name, transforms, '%s names lookup %s' % (where, name))
-        self.assertEqual(seen, transforms, 'a shipped lookup no search uses')
+        # 2.0.19: ES, not a search, reads the asset list (inputs.conf identity_manager)
+        self.assertEqual(seen, transforms - asset_lists(), 'a shipped lookup no search uses')
 
     def test_no_hard_coded_index_outside_the_macro(self):
         for where, spl in all_spl():

@@ -802,6 +802,15 @@ no longer counts.</p>
 </tr>
 </tbody>
 </table></div>
+<h2 id="server-inventory-ta-patchbot-2019">Server inventory (TA-patchbot 2.0.19)</h2>
+<p>TA-patchbot's ES asset list, <code>lookups/patchbot_assets.csv</code>, keys PatchBot's servers on <code>nt_host</code>.
+ES matches it against the <code>dest</code> PatchBot sends, so:</p>
+<ul>
+<li><code>dest</code> is the bare host name as the estate names it (<code>web-prod-01</code>), on every sourcetype that carries it.</li>
+<li>A server added to or renamed in the estate (<code>backend/patchbot/estate.py</code>) needs its row in the CSV first, or ES has no priority for it and its findings open at High. <code>tools/tests/test_ta.py</code> pins the eight servers.</li>
+<li>Priority rule: internet-facing production servers and crown jewels (the database and the domain controller) <code>critical</code>, other production <code>high</code>, staging <code>medium</code>, development <code>low</code>.</li>
+<li>The list is static. <code>exposure_updated</code> does not change a server's priority or category, and <code>publicly_exposed</code> and <code>dest_env</code> stay PatchBot's: the detection reads them from the scanner report, not from the asset list.</li>
+</ul>
 <h2 id="not-sent-to-splunk-the-controls-sentinel-probe-4270">Not sent to Splunk: the Controls sentinel probe (4.27.0)</h2>
 <p>When a changing tool's verdict names no PatchBot control, PseudoCo Assistant 4.27.0 checks that the
 PatchBot controls are attached to the Agent Observability stream with a sentinel probe: a harmless
