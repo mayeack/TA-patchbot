@@ -1,0 +1,9 @@
+ip,mac,nt_host,dns,owner,priority,lat,long,city,country,bunit,category,pci_domain,is_expected,should_timesync,should_update,requires_av,cim_entity_zone
+,,web-prod-01,,web-platform,critical,,,,,pseudoco-commerce,web|production|internet_facing,,true,true,true,false,
+,,web-prod-02,,web-platform,high,,,,,pseudoco-commerce,web|production,,true,true,true,false,
+,,web-stg-01,,web-platform,medium,,,,,pseudoco-commerce,web|staging,,true,true,true,false,
+,,web-dev-01,,web-platform,low,,,,,pseudoco-commerce,web|development,,true,true,true,false,
+,,db-prod-01,,data-platform,critical,,,,,pseudoco-commerce,database|production,,true,true,true,false,
+,,dc-prod-01,,identity-operations,critical,,,,,pseudoco-corporate-it,domain_controller|production,,true,true,true,true,
+,,win-prod-01,,it-operations,high,,,,,pseudoco-corporate-it,file_print|production,,true,true,true,true,
+,,win-stg-01,,it-operations,medium,,,,,pseudoco-corporate-it,file_print|staging,,true,true,true,true,

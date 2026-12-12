@@ -27,6 +27,18 @@ tools/es-premier-runbook.md.
                                          to ids SOAR has now, the opt-in, both
                                          connectors; what cannot be read is "not
                                          checked", never passed
+ 10. asset list (read-only, 2.0.19)    [identity_manager://patchbot_assets] on, and
+                                         ES has merged it (web-prod-01 priority
+                                         critical); "not checked" until ES merges it,
+                                         about five minutes after install
+ 11. risk factor                        ES's own "Critical Priority Destination" on
+                                         (dest_priority critical, x1.5): the one step
+                                         that changes a record TA-patchbot does not
+                                         own; it applies to every detection
+ 12. asset correlation (read-only)      ES's asset correlation covers stash, so
+                                         findings show the server fields and step
+                                         11's factor matches; when it is off, the
+                                         report names the ES setting
 
 Every step is idempotent and reports OK, SKIP or FAIL. Run --dry-run first.
 
@@ -54,7 +66,7 @@ Usage:
       --patchbot-url https://pseudocoassistant.com --out stack.json --dry-run
 
   --soar-only   steps 4 only (no splunkd needed)
-  --es-only     steps 5-9 only (binds through the ES pairing proxy when no
+  --es-only     steps 5-12 only (binds through the ES pairing proxy when no
                 SOAR credential is given)
   --rebind      after a connector install: rewrite only the plan actions' SOAR
                 action ids, then verify (no other step runs)
@@ -87,7 +99,7 @@ def summary(rep):
     unchecked = rep.not_checked()
     print('SUMMARY: {} ok, {} skipped, {} failed{}'.format(
         counts['OK'], counts['SKIP'], counts['FAIL'],
-        '; {} NOT CHECKED (no SOAR session or credential): not a pass'.format(unchecked) if unchecked else ''))
+        '; {} NOT CHECKED (listed below): not a pass'.format(unchecked) if unchecked else ''))
     for status, step, detail in rep.rows:
         if status != 'OK':
             print('  {}: {}{}'.format(status, step, ' - ' + detail if detail else ''))
@@ -127,7 +139,7 @@ def parse_args(argv):
                    help='PatchBot box URL for the SOAR asset ($PATCHBOT_URL)')
     p.add_argument('--patchbot-insecure', action='store_true', help='asset verify_ssl = false')
     p.add_argument('--soar-only', action='store_true', help='step 4 only')
-    p.add_argument('--es-only', action='store_true', help='steps 5-9 only')
+    p.add_argument('--es-only', action='store_true', help='steps 5-12 only')
     p.add_argument('--soar-action-ids', default='',
                    help='SOAR app_action ids for the plan on ES 8.8 when SOAR is reached through the ES pairing '
                         'proxy, which does not return them: "block ip=<id>,patch servers=<id>,get change '
@@ -257,6 +269,10 @@ def main(argv=None, env=None):
             steps.step_connector_approval(splunkd, rep, spec_app, spec_asset, spec=spec)
         if not args.dry_run:
             steps.step_verify(splunkd, rep, app, apps=soar_apps, soar_seen=soar is not None)
+        # 2.0.19: the server inventory (read-only), ES's Critical Priority Destination factor, asset correlation
+        steps.step_asset_list(splunkd, rep)
+        steps.step_risk_factor(splunkd, rep)
+        steps.step_correlation(splunkd, rep)
 
     failures = summary(rep)
     if out.get('hec_token'):

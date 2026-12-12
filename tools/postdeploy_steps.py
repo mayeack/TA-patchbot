@@ -24,6 +24,10 @@ per step, each idempotent and each touching only TA-patchbot's own records:
   verify                                  (read-only; both connectors, and the
                                            four plan actions bound to ids SOAR has
                                            now; what it cannot read is "not checked")
+  asset list, asset correlation           (2.0.19, read-only: PatchBot's server
+                                           inventory merged by ES; correlation on stash)
+  ES's "Critical Priority Destination"    (2.0.19, decision D-03 B: the one step that
+  risk factor on                           changes a record TA-patchbot does not own)
 
 2.0.17 guards: a live plan is backed up and never replaced without reseed
 (postdeploy.py --reseed-plan); only a 404 means "no plan"; an unreadable Mission
@@ -1403,3 +1407,141 @@ def _verify_connector(spec, triple, content, code, rep, label, soar_seen):
         label + ' connector approval ' + spec['name'], '{} of {} action(s) on "Ask for approval", enabled {}{}'.format(
             len(asks), len(spec['actions']), record.get('is_ai_triage_enabled'),
             '; off for the agent: ' + ', '.join(off) if off else ''))
+
+
+# ---------------------------------------------------------------------------
+# Server inventory and risk (2.0.19)
+# ---------------------------------------------------------------------------
+
+ASSET_INPUT = 'patchbot_assets'
+ASSET_PROBE_HOST = 'web-prod-01'
+ASSET_PROBE_PRIORITY = 'critical'
+IDM_NS = 'SA-IdentityManagement'
+RISK_NS = 'SA-ThreatIntelligence'
+RISK_FACTOR = 'Critical Priority Destination'
+ASSET_DEST_LOOKUP = 'LOOKUP-zu-asset_lookup_by_str-dest'
+# props stanzas that put ES's asset correlation on stash, the sourcetype of findings and risk events
+CORRELATION_STANZAS = ('default', 'stash')
+
+
+def first_value(value):
+    """A search result field as one lowercase string (an mv field gives its first value)."""
+    if isinstance(value, list):
+        value = value[0] if value else ''
+    return str(value or '').strip().lower()
+
+
+def search_rows(splunkd, spl, earliest='-24h', latest='now', timeout=120):
+    """Read-only: (status, [result dict]) from search/jobs/export. It is a GET, so it also runs under
+    --dry-run. The JSON output is one object per line; the rows are the objects with a "result"."""
+    code, text = splunkd.call('/services/search/jobs/export', query={
+        'search': spl, 'earliest_time': earliest, 'latest_time': latest}, timeout=timeout)
+    rows = []
+    if code == 200:
+        for line in (text or '').splitlines():
+            item = parse(line.strip())
+            if isinstance(item, dict) and isinstance(item.get('result'), dict):
+                rows.append(item['result'])
+    return code, rows
+
+
+def step_asset_list(splunkd, rep, label='10. asset list'):
+    """Read-only (2.0.19). PatchBot's server inventory: [identity_manager://patchbot_assets] is registered and
+    on, and ES has merged it (asset_lookup_by_str gives web-prod-01 priority critical). ES merges asset lists
+    about five minutes after install, so a list not merged yet is "not checked", not failed: run --es-only
+    again. A different priority fails: another asset list that ranks above patchbot_assets overrides it."""
+    code, data = splunkd.get_json('/servicesNS/nobody/{}/data/inputs/identity_manager/{}'.format(
+        APP_NAME, ASSET_INPUT))
+    try:
+        content = data['entry'][0]['content']
+    except (TypeError, KeyError, IndexError):
+        rep.fail(label + ' registered', 'HTTP {}{}'.format(
+            code, ': not found: is TA-patchbot 2.0.19 installed on a stack with ES?' if code == 404 else ''))
+        return
+    off = str(content.get('disabled')).lower() in ('1', 'true')
+    (rep.fail if off else rep.ok)(label + ' registered', '{} as {}{}'.format(
+        content.get('url'), content.get('target'), ' (DISABLED)' if off else ''))
+    code, rows = search_rows(splunkd, '| inputlookup asset_lookup_by_str where nt_host="{}" | head 1 '
+                             '| fields nt_host priority owner bunit category'.format(ASSET_PROBE_HOST))
+    row = label + ' merged'
+    if code != 200:
+        rep.unchecked(row, 'HTTP {}: the asset search did not run'.format(code))
+    elif not rows:
+        rep.unchecked(row, 'not merged yet: ES merges asset lists about five minutes after install; '
+                           'run --es-only again')
+    else:
+        found = rows[0]
+        priority = first_value(found.get('priority'))
+        (rep.ok if priority == ASSET_PROBE_PRIORITY else rep.fail)(row, '{} priority {}, owner {}, bunit {}{}'.format(
+            ASSET_PROBE_HOST, priority or '(none)', first_value(found.get('owner')) or '-',
+            first_value(found.get('bunit')) or '-',
+            '' if priority == ASSET_PROBE_PRIORITY else ': another asset list ranks above patchbot_assets'))
+
+
+def _factor_summary(content):
+    try:
+        conditions = json.loads(content.get('conditions') or '[]')
+        text = ', '.join('{} {} {}'.format(c.get('field'), c.get('comparator'), c.get('value')) for c in conditions)
+    except (TypeError, ValueError, AttributeError):
+        text = short(content.get('conditions'), 80)
+    return '{}, {} {}'.format(text or 'no condition', content.get('operation_group'), content.get('value'))
+
+
+def step_risk_factor(splunkd, rep, label='11. risk factor'):
+    """2.0.19, decision D-03 B of the server inventory review: turn on ES's own risk factor "Critical Priority
+    Destination" (ES ships it disabled: dest_priority critical, mult 1.5), so risk on a critical server such as
+    web-prod-01 counts 1.5 times toward risk totals and the entity risk score. ES's endpoint
+    (SA-ThreatIntelligence alerts/risk_factors) edits the factor and reloads the factors into the Risk data
+    model. The one step that changes a record TA-patchbot does not own: the factor applies to every detection
+    on the stack, as decided. Idempotent; never changes the factor's conditions or value."""
+    path = '/servicesNS/nobody/{}/alerts/risk_factors/{}'.format(RISK_NS, urllib.parse.quote(RISK_FACTOR, safe=''))
+    code, data = splunkd.get_json(path)
+    try:
+        content = data['entry'][0]['content']
+    except (TypeError, KeyError, IndexError):
+        rep.fail(label, 'HTTP {}{}'.format(code, ': ES has no "{}" risk factor'.format(RISK_FACTOR)
+                                           if code == 404 else ''))
+        return
+    summary = _factor_summary(content)
+    if str(content.get('disabled')).lower() in ('0', 'false'):
+        rep.ok(label, '"{}" already on ({})'.format(RISK_FACTOR, summary))
+        return
+    code, text = splunkd.call(path, 'POST', form={'disabled': '0'})
+    if code in (200, 201):
+        rep.ok(label, '{} "{}" ({}); ES applies it to the Risk data model'.format(
+            'dry-run: would turn on' if splunkd.dry_run else 'turned on', RISK_FACTOR, summary))
+    else:
+        rep.fail(label, 'HTTP {} {}'.format(code, short(text)))
+
+
+def step_correlation(splunkd, rep, label='12. asset correlation'):
+    """Read-only (2.0.19). Findings and risk events are sourcetype stash. Their server fields in search
+    (dest_priority, dest_owner, dest_bunit, dest_category) need ES's asset correlation on stash: its automatic
+    lookup LOOKUP-zu-asset_lookup_by_str-dest in SA-IdentityManagement, on [default] (all sourcetypes) or
+    [stash]. Step 11's risk factor needs it too: it matches dest_priority on the risk event (index risk,
+    sourcetype stash), which only asset correlation provides. Urgency does not need it: Mission Control reads
+    the merged asset store itself. Changes nothing; when correlation is off for stash, the report names the ES
+    setting to change."""
+    code, data = splunkd.get_json('/servicesNS/nobody/{}/data/props/lookups'.format(IDM_NS), query={
+        'search': 'name="* : {}"'.format(ASSET_DEST_LOOKUP), 'count': '0'})
+    if code != 200 or not isinstance(data, dict):
+        rep.unchecked(label, 'HTTP {}: the correlation lookups could not be read'.format(code))
+        return
+    stanzas = set()
+    for entry in data.get('entry') or []:
+        name = str(entry.get('name') or '')
+        content = entry.get('content') or {}
+        app = (entry.get('acl') or {}).get('app')
+        if not name.endswith(ASSET_DEST_LOOKUP) or (app and app != IDM_NS):
+            continue
+        if str(content.get('disabled')).lower() in ('1', 'true'):
+            continue
+        stanzas.add(str(content.get('stanza') or name.split(' : ')[0]).strip())
+    covered = [s for s in CORRELATION_STANZAS if s in stanzas]
+    if covered:
+        rep.ok(label, 'on for {}'.format('all sourcetypes' if 'default' in covered else 'stash'))
+    else:
+        rep.fail(label, 'off for stash{}: findings get their urgency but no server fields in search, and the Critical '
+                        'Priority Destination factor never matches. In ES, Configure > All '
+                        'configurations > Data > Assets and identities > Correlation setup: turn asset correlation '
+                        'on for all sourcetypes, or include stash'.format('; on for ' + ', '.join(sorted(stanzas)) if stanzas else ''))

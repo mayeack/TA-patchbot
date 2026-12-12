@@ -54,7 +54,7 @@ th { background: var(--thead); font-weight: 620; }
 <main>
 <h1 id="ta-patchbot">TA-patchbot</h1>
 <p><strong>Splunk Technology Add-on for PseudoCo Assistant's PatchBot</strong></p>
-<p>Version: 2.0.18<br />
+<p>Version: 2.0.19<br />
 Author: Splunk AI Governance Team<br />
 License: Apache 2.0</p>
 <hr />
@@ -332,6 +332,10 @@ the hands:</p>
 <td><code>soar_apps/perimeter_firewall/</code> (<a href="soar_apps/README.md">soar_apps/README.md</a>)</td>
 </tr>
 <tr>
+<td>Server inventory: the ES asset list that sets urgency (2.0.19)</td>
+<td><code>lookups/patchbot_assets.csv</code>, <code>default/transforms.conf</code>, <code>default/inputs.conf</code></td>
+</tr>
+<tr>
 <td>Stack setup</td>
 <td><code>tools/postdeploy.py</code>, <a href="tools/es-premier-runbook.md">tools/es-premier-runbook.md</a></td>
 </tr>
@@ -383,6 +387,112 @@ target or were not PatchBot's (admins only: it reads <code>_internal</code>).</p
 <p>What the resolve search needs from PatchBot is in the data contract:
 automation events carry <code>investigation_id</code> and <code>es_finding_id</code>, and a
 <code>verify_patch</code> tool call carries <code>check_cve_gone</code>.</p>
+<h2 id="server-inventory-2019">Server inventory (2.0.19)</h2>
+<p>TA-patchbot ships PatchBot's eight servers as an Enterprise Security asset
+list, so a finding on a server carries what that server is worth.</p>
+<ul>
+<li><strong>What ships.</strong> <code>lookups/patchbot_assets.csv</code> (one row per server: priority,
+  owner team, business unit, category), the lookup <code>patchbot_assets</code>
+  (<code>default/transforms.conf</code>) and <code>[identity_manager://patchbot_assets]</code>
+  (<code>default/inputs.conf</code>), which registers it with ES. ES merges it into
+  <code>asset_lookup_by_str</code> about five minutes after install. On a stack without
+  ES the input type is unknown and Splunk only logs it. No search reads the
+  lookup.</li>
+<li><strong>Urgency.</strong> ES sets a finding's urgency from its severity and the highest
+  priority among its assets. The exploitation rule's severity stays critical,
+  so its finding opens at <strong>Critical</strong> on web-prod-01, web-prod-02 and
+  web-stg-01, and at <strong>High</strong> on web-dev-01 and on any server ES has no record
+  of. Before 2.0.19 it opened at High on every server. Checked on a Splunk
+  Cloud stack (ES 8.8.0): Critical on web-prod-01 and High on web-dev-01,
+  though a finding can read High for its first minute.</li>
+<li><strong>Risk.</strong> Post-deploy step 11 turns on ES's own risk factor <strong>Critical
+  Priority Destination</strong> (dest_priority critical, x1.5), so the rule's 80 on
+  web-prod-01 counts as 120 toward its risk totals and entity risk score. The
+  factor applies to every detection on the stack. Not verified on a live
+  stack: whether the queue's score column shows the weighted score.</li>
+<li><strong>Server fields.</strong> In search, dest_priority, dest_owner, dest_bunit and
+  dest_category on finding and risk events, and the factor's match, need
+  ES's asset correlation on <code>stash</code>. Step 12 checks it and names the setting
+  when it is off. They also wait for the indexers' copy of the asset table,
+  which was still missing the eight servers 14 minutes after the merge on a
+  Splunk Cloud stack; urgency does not wait. The finding page lists only the
+  host under Destination: the menu next to it opens <strong>Asset Center</strong>, which
+  shows the server's record.</li>
+<li><strong>One inventory per room.</strong> Every attendee's estate uses the same eight host
+  names, so one row serves them all, and web-prod-01's entity risk score
+  belongs to the room, not to one attendee.</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Server</th>
+<th>Priority</th>
+<th>Owner team</th>
+<th>Business unit</th>
+<th>Category</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>web-prod-01</td>
+<td>critical</td>
+<td>web-platform</td>
+<td>pseudoco-commerce</td>
+<td>web, production, internet_facing</td>
+</tr>
+<tr>
+<td>web-prod-02</td>
+<td>high</td>
+<td>web-platform</td>
+<td>pseudoco-commerce</td>
+<td>web, production</td>
+</tr>
+<tr>
+<td>web-stg-01</td>
+<td>medium</td>
+<td>web-platform</td>
+<td>pseudoco-commerce</td>
+<td>web, staging</td>
+</tr>
+<tr>
+<td>web-dev-01</td>
+<td>low</td>
+<td>web-platform</td>
+<td>pseudoco-commerce</td>
+<td>web, development</td>
+</tr>
+<tr>
+<td>db-prod-01</td>
+<td>critical</td>
+<td>data-platform</td>
+<td>pseudoco-commerce</td>
+<td>database, production</td>
+</tr>
+<tr>
+<td>dc-prod-01</td>
+<td>critical</td>
+<td>identity-operations</td>
+<td>pseudoco-corporate-it</td>
+<td>domain_controller, production</td>
+</tr>
+<tr>
+<td>win-prod-01</td>
+<td>high</td>
+<td>it-operations</td>
+<td>pseudoco-corporate-it</td>
+<td>file_print, production</td>
+</tr>
+<tr>
+<td>win-stg-01</td>
+<td>medium</td>
+<td>it-operations</td>
+<td>pseudoco-corporate-it</td>
+<td>file_print, staging</td>
+</tr>
+</tbody>
+</table></div>
+<p>A server PatchBot adds or renames needs its row first: the data contract has
+the rule, and <code>tools/tests/test_ta.py</code> pins the eight.</p>
 <h2 id="response-plan">Response plan</h2>
 <p><code>default/data/response_plans/patchbot_vulnerability_remediation.json</code> is the
 <strong>PatchBot Vulnerability Remediation Plan</strong>: four phases on NIST SP 800-40
@@ -488,7 +598,7 @@ the same time range input. To bring it back, add it to
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-&lt;version&gt;.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.18.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.19.tgz --included-tags cloud
 </code></pre>
 <p><code>tools/</code>, its tests and <code>soar_apps/</code> are never in the TA package. The
 connector tests run the real urllib transport against a fake PatchBot
@@ -503,6 +613,35 @@ SOAR apps and assets. Mission Control answers <code>DELETE</code> on an investig
 with 405, so <code>exploited_vulnerability</code> outlives the TA; remove its KV record
 (<code>mc_incident_types</code>) by hand if needed.</p>
 <h2 id="changelog">Changelog</h2>
+<h3 id="v2019-2026-12-10">v2.0.19 (2026-12-10)</h3>
+<p>The server inventory: decisions D-01 A, D-02 A, D-03 B, D-04 A and P-01 of
+the server inventory review. PatchBot's eight servers become an Enterprise
+Security asset list, so ES sets a finding's urgency from the server's
+priority. See <strong>Server inventory (2.0.19)</strong>.</p>
+<ul>
+<li>NEW: <code>lookups/patchbot_assets.csv</code>, the lookup <code>patchbot_assets</code>
+  (<code>default/transforms.conf</code>) and <code>default/inputs.conf</code>, which registers it
+  as the ES asset list <code>[identity_manager://patchbot_assets]</code>. ES merges it
+  into <code>asset_lookup_by_str</code> about five minutes after install.</li>
+<li>CHANGED: the exploitation rule's finding opens at <strong>Critical</strong> on
+  web-prod-01 (severity critical, priority critical) instead of High. The
+  rule's search, severity and risk are unchanged; its description and a
+  comment say where the urgency comes from.</li>
+<li>NEW: post-deploy steps 10-12 (<code>--es-only</code> now runs 5-12). Step 10 checks
+  the asset list is registered and merged (web-prod-01 priority critical),
+  and reports "not checked" until ES has merged it. Step 11 turns on ES's own
+  risk factor <strong>Critical Priority Destination</strong> (dest_priority critical,
+  x1.5): the one step that changes a record TA-patchbot does not own, and it
+  applies to every detection on the stack. Step 12 checks ES's asset
+  correlation covers <code>stash</code>, which the server fields in search and the
+  factor need, and names the setting when it does not. The run's summary now
+  says "N NOT CHECKED (listed below)".</li>
+<li>Docs: the README section, a data contract section (how <code>dest</code> must match
+  the list, and the priority rule), and the runbook's steps 10-12, by hand
+  too.</li>
+<li>Tests: the asset list (fields, priorities, the estate's eight servers),
+  its registration, and steps 10-12 against the fake stack.</li>
+</ul>
 <h3 id="tooling-after-v2018-2026-12-09">Tooling after v2.0.18 (2026-12-09)</h3>
 <p><code>tools/</code> and the docs only: no Splunk content changes, so the TA stays 2.0.18
 and nothing needs reinstalling. The fixes for the three findings of the review
