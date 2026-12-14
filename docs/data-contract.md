@@ -285,7 +285,7 @@ The contract is unchanged in TA-patchbot 2.0.15: PatchBot sends these events as 
 | `scan_is_safe`, `scan_current`, `forced`, `reason` | on connection events: whether the last scan was clean and still matches the catalogue, whether the Demo Control forced the connection, and why it was refused |
 | `vendor_poisoned` | on `mcp_server_catalogue_changed`: the MCP Demo Control (archived lab) |
 
-## Server inventory (TA-patchbot 2.0.19)
+## Server inventory (TA-patchbot 2.0.20)
 
 TA-patchbot's ES asset list, `lookups/patchbot_assets.csv`, keys PatchBot's servers on `nt_host`.
 ES matches it against the `dest` PatchBot sends, so:
@@ -304,4 +304,3 @@ evaluation request to Agent Observability (`backend/patchbot/controls.py`, `_con
 writes no PatchBot event, so nothing with `dest` = `sentinel-probe` reaches the `patchbot` index and
 no TA search needs to leave it out. If a later box sends it as a tool call, every search that counts
 patch attempts must exclude `dest="sentinel-probe"`.
-

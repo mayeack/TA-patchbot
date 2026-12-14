@@ -288,7 +288,7 @@ ESTATE_PRIORITY = {'web-prod-01': 'critical', 'web-prod-02': 'high', 'web-stg-01
 
 
 class AssetListTests(unittest.TestCase):
-    """2.0.19: PatchBot's server inventory as an ES asset list."""
+    """2.0.20: PatchBot's server inventory as an ES asset list."""
 
     def setUp(self):
         with io.open(os.path.join(REPO, 'lookups', 'patchbot_assets.csv'), encoding='utf-8', newline='') as handle:
@@ -349,7 +349,7 @@ class SplReferenceTests(unittest.TestCase):
             for name in LOOKUP_RE.findall(spl):
                 seen.add(name)
                 self.assertIn(name, transforms, '%s names lookup %s' % (where, name))
-        # 2.0.19: ES, not a search, reads the asset list (inputs.conf identity_manager)
+        # 2.0.20: ES, not a search, reads the asset list (inputs.conf identity_manager)
         self.assertEqual(seen, transforms - asset_lists(), 'a shipped lookup no search uses')
 
     def test_no_hard_coded_index_outside_the_macro(self):

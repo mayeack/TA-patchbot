@@ -2,7 +2,7 @@
 
 **Splunk Technology Add-on for PseudoCo Assistant's PatchBot**
 
-Version: 2.0.19  
+Version: 2.0.20  
 Author: Splunk AI Governance Team  
 License: Apache 2.0
 
@@ -206,7 +206,7 @@ the hands:
 | Exploited Vulnerability Response Plan (Contain bound to block ip; Remediate to patch servers and, in its approval task, get change status and then apply change; Verify and Close carry searches) | `default/data/response_plans/patchbot_exploited_vulnerability.json` |
 | PatchBot SOAR connector | `soar_apps/patchbot/` ([soar_apps/README.md](soar_apps/README.md)) |
 | Perimeter Firewall SOAR connector (the Contain task's block ip) | `soar_apps/perimeter_firewall/` ([soar_apps/README.md](soar_apps/README.md)) |
-| Server inventory: the ES asset list that sets urgency (2.0.19) | `lookups/patchbot_assets.csv`, `default/transforms.conf`, `default/inputs.conf` |
+| Server inventory: the ES asset list that sets urgency (2.0.20) | `lookups/patchbot_assets.csv`, `default/transforms.conf`, `default/inputs.conf` |
 | Stack setup | `tools/postdeploy.py`, [tools/es-premier-runbook.md](tools/es-premier-runbook.md) |
 
 `| patchbotresolve` is idempotent and never overrides an analyst:
@@ -260,7 +260,7 @@ What the resolve search needs from PatchBot is in the data contract:
 automation events carry `investigation_id` and `es_finding_id`, and a
 `verify_patch` tool call carries `check_cve_gone`.
 
-## Server inventory (2.0.19)
+## Server inventory (2.0.20)
 
 TA-patchbot ships PatchBot's eight servers as an Enterprise Security asset
 list, so a finding on a server carries what that server is worth.
@@ -276,7 +276,7 @@ list, so a finding on a server carries what that server is worth.
   priority among its assets. The exploitation rule's severity stays critical,
   so its finding opens at **Critical** on web-prod-01, web-prod-02 and
   web-stg-01, and at **High** on web-dev-01 and on any server ES has no record
-  of. Before 2.0.19 it opened at High on every server. Checked on a Splunk
+  of. Before 2.0.20 it opened at High on every server. Checked on a Splunk
   Cloud stack (ES 8.8.0): Critical on web-prod-01 and High on web-dev-01,
   though a finding can read High for its first minute.
 - **Risk.** Post-deploy step 11 turns on ES's own risk factor **Critical
@@ -397,7 +397,7 @@ python3 -I -m unittest discover -s tools/tests     # conf, SPL, dashboard, resol
 python3 tools/render_docs.py                       # regenerate the .html of every Markdown doc
 python3 tools/soar/build.py                        # soar_apps/patchbot.tgz (reproducible; --check)
 bash package.sh                                    # ../TA-patchbot-<version>.tgz
-splunk-appinspect inspect ../TA-patchbot-2.0.19.tgz --included-tags cloud
+splunk-appinspect inspect ../TA-patchbot-2.0.20.tgz --included-tags cloud
 ```
 
 `tools/`, its tests and `soar_apps/` are never in the TA package. The
@@ -417,12 +417,18 @@ with 405, so `exploited_vulnerability` outlives the TA; remove its KV record
 
 ## Changelog
 
-### v2.0.19 (2026-12-10)
+### v2.0.20 (2026-12-13)
+
+Numbered 2.0.20, not 2.0.19: on 2026-12-10 the Show team released 2.0.18 with
+their lint and format fixes as 2.0.19 in tmm/domane-unreleased-apps, so that
+number was taken. This version carries those fixes too (ruff format and lint
+in `bin/`, no change in behavior), so the GitHub and Show builds of 2.0.20
+hold the same code.
 
 The server inventory: decisions D-01 A, D-02 A, D-03 B, D-04 A and P-01 of
 the server inventory review. PatchBot's eight servers become an Enterprise
 Security asset list, so ES sets a finding's urgency from the server's
-priority. See **Server inventory (2.0.19)**.
+priority. See **Server inventory (2.0.20)**.
 
 - NEW: `lookups/patchbot_assets.csv`, the lookup `patchbot_assets`
   (`default/transforms.conf`) and `default/inputs.conf`, which registers it

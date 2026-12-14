@@ -127,19 +127,19 @@ output before a run that writes.</p>
 </tr>
 <tr>
 <td>10</td>
-<td>Asset list: <code>[identity_manager://patchbot_assets]</code> on, and merged by ES (web-prod-01 priority critical) (2.0.19)</td>
+<td>Asset list: <code>[identity_manager://patchbot_assets]</code> on, and merged by ES (web-prod-01 priority critical) (2.0.20)</td>
 <td>read-only</td>
 <td>see R3</td>
 </tr>
 <tr>
 <td>11</td>
-<td>ES's own risk factor <strong>Critical Priority Destination</strong> on (dest_priority critical, x1.5; applies to every detection) (2.0.19)</td>
+<td>ES's own risk factor <strong>Critical Priority Destination</strong> on (dest_priority critical, x1.5; applies to every detection) (2.0.20)</td>
 <td>ES risk factor endpoint</td>
 <td>Security content &gt; Risk factors</td>
 </tr>
 <tr>
 <td>12</td>
-<td>Asset correlation covers <code>stash</code>, so finding and risk events get the server fields in search and step 11's factor matches (2.0.19)</td>
+<td>Asset correlation covers <code>stash</code>, so finding and risk events get the server fields in search and step 11's factor matches (2.0.20)</td>
 <td>read-only</td>
 <td>Configure &gt; All configurations &gt; Data &gt; Assets and identities &gt; Correlation setup</td>
 </tr>
@@ -297,7 +297,7 @@ right: the setting goes off last (<strong>Apply-on-approval: turn it off last</s
   checked</strong>, never passed: the action ids through the ES pairing proxy, and everything on SOAR
   when there is no SOAR at all. The summary counts those rows apart ("N NOT CHECKED ... not a
   pass").</li>
-<li><strong>Asset list</strong> (step 10, read-only; 2.0.19): the TA registers <code>lookups/patchbot_assets.csv</code>
+<li><strong>Asset list</strong> (step 10, read-only; 2.0.20): the TA registers <code>lookups/patchbot_assets.csv</code>
   (PatchBot's eight servers: priority, owner team, business unit, category) as an ES asset list
   in <code>default/inputs.conf</code>. The step checks the input is on, then runs
   <code>| inputlookup asset_lookup_by_str where nt_host="web-prod-01"</code> and passes on priority
@@ -306,13 +306,13 @@ right: the setting goes off last (<strong>Apply-on-approval: turn it off last</s
   ranks above <code>patchbot_assets</code> overrides it. With the list merged, the Lab 1 finding on
   web-prod-01 opens at Urgency <strong>Critical</strong> (severity critical x priority critical) instead of
   High.</li>
-<li><strong>Risk factor</strong> (step 11; 2.0.19, decision D-03 B of the server inventory review): turns on ES's
+<li><strong>Risk factor</strong> (step 11; 2.0.20, decision D-03 B of the server inventory review): turns on ES's
   own <strong>Critical Priority Destination</strong> (ES ships it off: dest_priority critical, mult 1.5)
   through ES's risk factor endpoint, which also reloads the factors into the Risk data model. Risk
   on a critical server then counts 1.5 times toward risk totals and the entity risk score. It is
   the one step that changes a record TA-patchbot does not own: it applies to every detection on
   the stack. Already on: OK, nothing written.</li>
-<li><strong>Asset correlation</strong> (step 12, read-only; 2.0.19): findings and risk events are sourcetype
+<li><strong>Asset correlation</strong> (step 12, read-only; 2.0.20): findings and risk events are sourcetype
   <code>stash</code>, and the server fields on them in search (dest_priority, dest_owner, dest_bunit,
   dest_category) come from ES's asset correlation lookup on <code>stash</code>. The finding page itself lists
   only the host; Asset Center, from the menu next to it, shows the server's record. Step 11's factor needs it
@@ -355,12 +355,12 @@ right: the setting goes off last (<strong>Apply-on-approval: turn it off last</s
    <strong>Ask for approval</strong>, and set the default asset <code>patchbot</code>. Then the same for Perimeter
    Firewall: tick block ip, every action on <strong>Ask for approval</strong>, default asset
    <code>perimeter_firewall</code>.</li>
-<li><strong>Asset list</strong> (2.0.19): nothing to do by hand; the TA registers it. Check it in Search:
+<li><strong>Asset list</strong> (2.0.20): nothing to do by hand; the TA registers it. Check it in Search:
     <code>| inputlookup asset_lookup_by_str where nt_host="web-prod-01"</code> gives priority <code>critical</code>
     (about five minutes after install).</li>
-<li><strong>Risk factor</strong> (2.0.19): Security content &gt; Risk factors &gt; <strong>Critical Priority
+<li><strong>Risk factor</strong> (2.0.20): Security content &gt; Risk factors &gt; <strong>Critical Priority
     Destination</strong> &gt; turn it on. Leave its condition and value (x1.5) as they are.</li>
-<li><strong>Asset correlation</strong> (2.0.19): Configure &gt; All configurations &gt; Data &gt; Assets and identities &gt; Correlation setup: asset correlation on
+<li><strong>Asset correlation</strong> (2.0.20): Configure &gt; All configurations &gt; Data &gt; Assets and identities &gt; Correlation setup: asset correlation on
     for all sourcetypes, or selectively with <code>stash</code> included.</li>
 </ol>
 <h2 id="r4-permissions">R4. Permissions</h2>

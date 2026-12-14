@@ -73,7 +73,7 @@ class FakeStack(object):
         self.asset_configs = {}
         self.id_shift = 0              # a connector install gives every SOAR action a new id (2.0.17: rebind)
         self.plan_read_code = None     # answer the live plan read with this status instead (2.0.17)
-        # 2.0.19: the server inventory, ES's Critical Priority Destination factor, asset correlation
+        # 2.0.20: the server inventory, ES's Critical Priority Destination factor, asset correlation
         self.asset_input = True        # [identity_manager://patchbot_assets] is registered
         self.asset_priority = 'critical'   # what ES's merged asset list gives web-prod-01; None: not merged yet
         self.factor_disabled = '1'     # ES ships Critical Priority Destination off
@@ -925,7 +925,7 @@ class PostdeployTests(unittest.TestCase):
 
 
 class ServerInventoryTests(unittest.TestCase):
-    """2.0.19: step 10 reads the asset list (registered, merged), step 11 turns on ES's Critical Priority
+    """2.0.20: step 10 reads the asset list (registered, merged), step 11 turns on ES's Critical Priority
     Destination risk factor (decision D-03 B), step 12 reads ES's asset correlation for stash."""
 
     FACTOR = '/servicesNS/nobody/SA-ThreatIntelligence/alerts/risk_factors/Critical Priority Destination'
@@ -985,7 +985,7 @@ class ServerInventoryTests(unittest.TestCase):
         fake = FakeStack(mc_version='6.8.0')
         fake.asset_input = False
         code, output = run_main(fake, *ARGS)
-        self.assertIn('FAIL: 10. asset list registered - HTTP 404: not found: is TA-patchbot 2.0.19 installed', output)
+        self.assertIn('FAIL: 10. asset list registered - HTTP 404: not found: is TA-patchbot 2.0.20 installed', output)
         self.assertNotIn('10. asset list merged', output)
 
     def test_correlation_off_for_stash_fails_and_names_the_setting(self):

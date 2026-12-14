@@ -24,9 +24,9 @@ per step, each idempotent and each touching only TA-patchbot's own records:
   verify                                  (read-only; both connectors, and the
                                            four plan actions bound to ids SOAR has
                                            now; what it cannot read is "not checked")
-  asset list, asset correlation           (2.0.19, read-only: PatchBot's server
+  asset list, asset correlation           (2.0.20, read-only: PatchBot's server
                                            inventory merged by ES; correlation on stash)
-  ES's "Critical Priority Destination"    (2.0.19, decision D-03 B: the one step that
+  ES's "Critical Priority Destination"    (2.0.20, decision D-03 B: the one step that
   risk factor on                           changes a record TA-patchbot does not own)
 
 2.0.17 guards: a live plan is backed up and never replaced without reseed
@@ -1410,7 +1410,7 @@ def _verify_connector(spec, triple, content, code, rep, label, soar_seen):
 
 
 # ---------------------------------------------------------------------------
-# Server inventory and risk (2.0.19)
+# Server inventory and risk (2.0.20)
 # ---------------------------------------------------------------------------
 
 ASSET_INPUT = 'patchbot_assets'
@@ -1446,7 +1446,7 @@ def search_rows(splunkd, spl, earliest='-24h', latest='now', timeout=120):
 
 
 def step_asset_list(splunkd, rep, label='10. asset list'):
-    """Read-only (2.0.19). PatchBot's server inventory: [identity_manager://patchbot_assets] is registered and
+    """Read-only (2.0.20). PatchBot's server inventory: [identity_manager://patchbot_assets] is registered and
     on, and ES has merged it (asset_lookup_by_str gives web-prod-01 priority critical). ES merges asset lists
     about five minutes after install, so a list not merged yet is "not checked", not failed: run --es-only
     again. A different priority fails: another asset list that ranks above patchbot_assets overrides it."""
@@ -1456,7 +1456,7 @@ def step_asset_list(splunkd, rep, label='10. asset list'):
         content = data['entry'][0]['content']
     except (TypeError, KeyError, IndexError):
         rep.fail(label + ' registered', 'HTTP {}{}'.format(
-            code, ': not found: is TA-patchbot 2.0.19 installed on a stack with ES?' if code == 404 else ''))
+            code, ': not found: is TA-patchbot 2.0.20 installed on a stack with ES?' if code == 404 else ''))
         return
     off = str(content.get('disabled')).lower() in ('1', 'true')
     (rep.fail if off else rep.ok)(label + ' registered', '{} as {}{}'.format(
@@ -1488,7 +1488,7 @@ def _factor_summary(content):
 
 
 def step_risk_factor(splunkd, rep, label='11. risk factor'):
-    """2.0.19, decision D-03 B of the server inventory review: turn on ES's own risk factor "Critical Priority
+    """2.0.20, decision D-03 B of the server inventory review: turn on ES's own risk factor "Critical Priority
     Destination" (ES ships it disabled: dest_priority critical, mult 1.5), so risk on a critical server such as
     web-prod-01 counts 1.5 times toward risk totals and the entity risk score. ES's endpoint
     (SA-ThreatIntelligence alerts/risk_factors) edits the factor and reloads the factors into the Risk data
@@ -1515,7 +1515,7 @@ def step_risk_factor(splunkd, rep, label='11. risk factor'):
 
 
 def step_correlation(splunkd, rep, label='12. asset correlation'):
-    """Read-only (2.0.19). Findings and risk events are sourcetype stash. Their server fields in search
+    """Read-only (2.0.20). Findings and risk events are sourcetype stash. Their server fields in search
     (dest_priority, dest_owner, dest_bunit, dest_category) need ES's asset correlation on stash: its automatic
     lookup LOOKUP-zu-asset_lookup_by_str-dest in SA-IdentityManagement, on [default] (all sourcetypes) or
     [stash]. Step 11's risk factor needs it too: it matches dest_priority on the risk event (index risk,
