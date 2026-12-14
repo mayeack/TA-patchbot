@@ -27,7 +27,7 @@ tools/es-premier-runbook.md.
                                          to ids SOAR has now, the opt-in, both
                                          connectors; what cannot be read is "not
                                          checked", never passed
- 10. asset list (read-only, 2.0.19)    [identity_manager://patchbot_assets] on, and
+ 10. asset list (read-only, 2.0.20)    [identity_manager://patchbot_assets] on, and
                                          ES has merged it (web-prod-01 priority
                                          critical); "not checked" until ES merges it,
                                          about five minutes after install
@@ -269,7 +269,7 @@ def main(argv=None, env=None):
             steps.step_connector_approval(splunkd, rep, spec_app, spec_asset, spec=spec)
         if not args.dry_run:
             steps.step_verify(splunkd, rep, app, apps=soar_apps, soar_seen=soar is not None)
-        # 2.0.19: the server inventory (read-only), ES's Critical Priority Destination factor, asset correlation
+        # 2.0.20: the server inventory (read-only), ES's Critical Priority Destination factor, asset correlation
         steps.step_asset_list(splunkd, rep)
         steps.step_risk_factor(splunkd, rep)
         steps.step_correlation(splunkd, rep)

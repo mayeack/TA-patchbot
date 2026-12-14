@@ -1,4 +1,3 @@
-# encoding=utf-8
 """
 patchbotresolve.py - `| patchbotresolve`: mark the ES investigation (and its
 findings) Resolved for every row of the TA's resolve search, with a note
@@ -56,13 +55,18 @@ from urllib.parse import urlsplit
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'lib'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from splunklib.searchcommands import dispatch, StreamingCommand, Configuration, Option, validators  # noqa: E402
-import splunklib.binding as binding  # noqa: E402
-
 import patchbot_es as es  # noqa: E402
+import splunklib.binding as binding  # noqa: E402
+from splunklib.searchcommands import (  # noqa: E402
+    Configuration,
+    Option,
+    StreamingCommand,
+    dispatch,
+    validators,
+)
 
 LOG_NAME = 'patchbotresolve'
-REQUEST_TIMEOUT = 30       # seconds per ES call (2.0.17): a hung call ends as resolve_http 0, never blocks the next run
+REQUEST_TIMEOUT = 30  # seconds per ES call (2.0.17): a hung call ends as resolve_http 0, never blocks the next run
 LABEL_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9 ,._()/-]{0,99}$')
 
 
@@ -73,8 +77,9 @@ def _setup_logging():
     logger.setLevel(logging.INFO)
     log_dir = os.path.join(os.environ.get('SPLUNK_HOME', '.'), 'var', 'log', 'splunk')
     try:
-        handler = RotatingFileHandler(os.path.join(log_dir, LOG_NAME + '.log'),
-                                      maxBytes=2 * 1024 * 1024, backupCount=3)
+        handler = RotatingFileHandler(
+            os.path.join(log_dir, LOG_NAME + '.log'), maxBytes=2 * 1024 * 1024, backupCount=3
+        )
     except OSError:
         handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
@@ -87,15 +92,21 @@ def _setup_logging():
 LOGGER = _setup_logging()
 
 
-class SplunklibTransport(object):
+class SplunklibTransport:
     """patchbot_es transport over splunklib on the search's session key.
     call() never raises: an HTTP error comes back as (status, body)."""
 
     def __init__(self, splunkd_uri, session_key):
         parts = urlsplit(splunkd_uri)
-        self.context = binding.Context(handler=binding.handler(timeout=REQUEST_TIMEOUT),
-                                       scheme=parts.scheme, host=parts.hostname, port=parts.port,
-                                       token=session_key, owner='nobody', app=es.APP_NAME)
+        self.context = binding.Context(
+            handler=binding.handler(timeout=REQUEST_TIMEOUT),
+            scheme=parts.scheme,
+            host=parts.hostname,
+            port=parts.port,
+            token=session_key,
+            owner='nobody',
+            app=es.APP_NAME,
+        )
 
     @staticmethod
     def _text(body):
@@ -113,8 +124,9 @@ class SplunklibTransport(object):
                 response = self.context.get(path, **query)
             else:
                 body = json.dumps(json_body) if json_body is not None else ''
-                response = self.context.post(path, headers=[('Content-Type', 'application/json')],
-                                             body=body, **query)
+                response = self.context.post(
+                    path, headers=[('Content-Type', 'application/json')], body=body, **query
+                )
             return response.status, self._text(response.body)
         except binding.HTTPError as exc:
             return exc.status, self._text(getattr(exc, 'body', ''))
@@ -126,8 +138,13 @@ def log_line(result, dry_run):
     """One key=value line per row; the detail is one line, double quotes replaced, at most 300 characters."""
     detail = ' '.join(str(result.get('resolve_detail') or '').split()).replace('"', "'")[:300]
     return 'patchbotresolve status={} target={} http={} check={} dry_run={} detail="{}"'.format(
-        result.get('resolve_status') or '-', result.get('resolve_target') or '-', result.get('resolve_http') or '-',
-        result.get('resolve_check') or '-', dry_run, detail)
+        result.get('resolve_status') or '-',
+        result.get('resolve_target') or '-',
+        result.get('resolve_http') or '-',
+        result.get('resolve_check') or '-',
+        dry_run,
+        detail,
+    )
 
 
 @Configuration(distributed=False)
@@ -135,14 +152,19 @@ class PatchbotResolveCommand(StreamingCommand):
     set_status = Option(require=False, default=es.DEFAULT_STATUS)
     set_disposition = Option(require=False, default=es.DEFAULT_DISPOSITION)
     dry_run = Option(require=False, validate=validators.Boolean(), default=False)
-    max_rows = Option(require=False, validate=validators.Integer(minimum=1, maximum=500), default=50)
+    max_rows = Option(
+        require=False, validate=validators.Integer(minimum=1, maximum=500), default=50
+    )
 
     def prepare(self):
         for name in ('set_status', 'set_disposition'):
             value = getattr(self, name)
             if not LABEL_RE.match(str(value or '')):
-                raise ValueError('{} must be a status or disposition label, for example "{}"'.format(
-                    name, es.DEFAULT_STATUS if name == 'set_status' else es.DEFAULT_DISPOSITION))
+                raise ValueError(
+                    '{} must be a status or disposition label, for example "{}"'.format(
+                        name, es.DEFAULT_STATUS if name == 'set_status' else es.DEFAULT_DISPOSITION
+                    )
+                )
 
     def stream(self, records):
         info = self._metadata.searchinfo
@@ -150,12 +172,23 @@ class PatchbotResolveCommand(StreamingCommand):
         written = 0
         for record in records:
             if written >= int(self.max_rows):
-                record.update({'resolve_status': 'skipped_limit', 'resolve_target': '', 'resolve_http': '',
-                               'resolve_detail': 'max_rows ({}) reached this run'.format(self.max_rows)})
+                record.update(
+                    {
+                        'resolve_status': 'skipped_limit',
+                        'resolve_target': '',
+                        'resolve_http': '',
+                        'resolve_detail': f'max_rows ({self.max_rows}) reached this run',
+                    }
+                )
                 yield record
                 continue
-            result = es.resolve_row(transport, record, status=self.set_status,
-                                    disposition=self.set_disposition, dry_run=bool(self.dry_run))
+            result = es.resolve_row(
+                transport,
+                record,
+                status=self.set_status,
+                disposition=self.set_disposition,
+                dry_run=bool(self.dry_run),
+            )
             written += 1
             LOGGER.info(log_line(result, bool(self.dry_run)))
             record.update(result)

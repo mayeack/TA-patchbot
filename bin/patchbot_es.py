@@ -1,4 +1,3 @@
-# encoding=utf-8
 """
 patchbot_es.py - resolve an Enterprise Security investigation, and its
 findings, once PatchBot has verified the fix on every server in scope.
@@ -123,23 +122,39 @@ END_STATUS_KEYS = ('4', '5', 'investigation:4', 'investigation:5')
 TYPE_KEYS = ('investigation_type', 'incident_type')
 DETECTION_KEY = 'patchbot - active exploitation of known vulnerability'
 # Times on a record and on a note, for a note written before 2.0.17 (see reopen_verdict).
-RECORD_TIME_KEYS = ('status_update_time', 'status_updated_time', 'status_modified_time', 'status_time',
-                    'update_time', 'updated_time', 'modified_time', 'last_modified')
-NOTE_TIME_KEYS = ('create_time', 'created_time', 'creation_time', 'time', 'timestamp', 'update_time')
-REOPEN_MARGIN = 60         # seconds: writing the note itself may touch the record's update time
-NOTES_PAGE = 100           # notes read per request
+RECORD_TIME_KEYS = (
+    'status_update_time',
+    'status_updated_time',
+    'status_modified_time',
+    'status_time',
+    'update_time',
+    'updated_time',
+    'modified_time',
+    'last_modified',
+)
+NOTE_TIME_KEYS = (
+    'create_time',
+    'created_time',
+    'creation_time',
+    'time',
+    'timestamp',
+    'update_time',
+)
+REOPEN_MARGIN = 60  # seconds: writing the note itself may touch the record's update time
+NOTES_PAGE = 100  # notes read per request
 NOTES_MAX_PAGES = 20
 
 # IDs, host names, CVE and change IDs. An unresolved ES token ($user$, %24...),
 # whitespace or anything longer than 200 characters never matches.
 SAFE_VALUE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:@+-]{0,199}$')
-NOTE_LIMIT = 9000          # Mission Control rejects note content over 10000
-MAX_LISTED = 25            # hosts or changes named in one note
+NOTE_LIMIT = 9000  # Mission Control rejects note content over 10000
+MAX_LISTED = 25  # hosts or changes named in one note
 
 
 # ---------------------------------------------------------------------------
 # Row helpers
 # ---------------------------------------------------------------------------
+
 
 def as_values(value):
     """A search field as a list of strings: splunklib hands a multivalue field
@@ -203,11 +218,17 @@ def _listed(values):
     values = sorted(values)
     shown = values[:MAX_LISTED]
     more = len(values) - len(shown)
-    return ', '.join(shown) + (' and {} more'.format(more) if more > 0 else '')
+    return ', '.join(shown) + (f' and {more} more' if more > 0 else '')
 
 
-def note_content(row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION, inherited=True, read_status=None,
-                 resolved_by=True):
+def note_content(
+    row,
+    status=DEFAULT_STATUS,
+    disposition=DEFAULT_DISPOSITION,
+    inherited=True,
+    read_status=None,
+    resolved_by=True,
+):
     """The note PatchBot leaves on the investigation: counts, names and IDs only. ``inherited`` says
     whether Mission Control took inherit_fields (ES 8.5) so the findings follow the status. ``read_status``
     is the status the record read when the note was written (2.0.17). ``resolved_by`` False is the neutral
@@ -218,26 +239,37 @@ def note_content(row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION, in
     changes = clean(row.get('change_id'))
     scope = _int(row.get('scope_count'), len(servers))
     verified = _int(row.get('verified_count'), len(servers))
-    parts = ['{} {} on every server in scope for the {} estate ({} of {}): {}.'.format(
-        NOTE_MARKER, cve, estate, verified, scope, _listed(servers) or 'none named')]
+    parts = [
+        '{} {} on every server in scope for the {} estate ({} of {}): {}.'.format(
+            NOTE_MARKER, cve, estate, verified, scope, _listed(servers) or 'none named'
+        )
+    ]
     if changes:
-        parts.append('Changes: {}.'.format(_listed(changes)))
+        parts.append(f'Changes: {_listed(changes)}.')
     when = _when(first(row.get('verified_at')))
     if when:
-        parts.append('Last verification {} (a confident verify_patch or patch_installed, newer than '
-                     "each server's last open scanner report).".format(when))
+        parts.append(
+            f'Last verification {when} (a confident verify_patch or patch_installed, newer than '
+            "each server's last open scanner report)."
+        )
     read = first(read_status) if read_status else None
     if not resolved_by:
-        parts.append('The investigation was already {} and PatchBot changed nothing on it; its status read {} {}.'
-                     .format(read or 'closed', read or 'closed', CONFIRMED_MARKER))
+        parts.append(
+            'The investigation was already {} and PatchBot changed nothing on it; its status read {} {}.'.format(
+                read or 'closed', read or 'closed', CONFIRMED_MARKER
+            )
+        )
     elif inherited:
-        parts.append('Resolved by {} ("{}") with status {} and disposition {}; the investigation\'s '
-                     'findings follow it (inherit_fields).'.format(APP_NAME, RESOLVE_SEARCH, status, disposition))
+        parts.append(
+            f'Resolved by {APP_NAME} ("{RESOLVE_SEARCH}") with status {status} and disposition {disposition}; the investigation\'s '
+            'findings follow it (inherit_fields).'
+        )
     else:
-        parts.append('Resolved by {} ("{}") with status {} and disposition {}.'.format(
-            APP_NAME, RESOLVE_SEARCH, status, disposition))
+        parts.append(
+            f'Resolved by {APP_NAME} ("{RESOLVE_SEARCH}") with status {status} and disposition {disposition}.'
+        )
     if resolved_by and read:
-        parts.append('Its status read {} {}.'.format(read, CONFIRMED_MARKER))
+        parts.append(f'Its status read {read} {CONFIRMED_MARKER}.')
     return ' '.join(parts)[:NOTE_LIMIT]
 
 
@@ -262,7 +294,9 @@ def change_labels(row):
         change, _, model = pair.rpartition(':')
         if change and model.lower() in CHANGE_MODELS and SAFE_VALUE.match(change):
             models.setdefault(change, model.lower())
-    return [('{} ({})'.format(c, models[c]) if c in models else c) for c in clean(row.get('change_id'))], models
+    return [
+        (f'{c} ({models[c]})' if c in models else c) for c in clean(row.get('change_id'))
+    ], models
 
 
 def progress_key(row):
@@ -272,9 +306,8 @@ def progress_key(row):
     estate = first(row.get('estate_owner')) or 'its'
     scope, verified = counts(row)
     done = clean(row.get('verified_servers'))
-    listed = ' ({})'.format(_listed(done)) if done else ''
-    return '{} {} for the {} estate: fix verified on {} of {} servers in scope{}'.format(
-        PROGRESS_MARKER, cve, estate, verified, scope, listed)
+    listed = f' ({_listed(done)})' if done else ''
+    return f'{PROGRESS_MARKER} {cve} for the {estate} estate: fix verified on {verified} of {scope} servers in scope{listed}'
 
 
 def progress_content(row):
@@ -284,24 +317,29 @@ def progress_content(row):
     labels, models = change_labels(row)
     parts = [progress_key(row) + '.']
     if waiting:
-        parts.append('Not verified yet: {}.'.format(_listed(waiting)))
+        parts.append(f'Not verified yet: {_listed(waiting)}.')
     if labels:
-        parts.append('Changes: {}.'.format(_listed(labels)))
+        parts.append(f'Changes: {_listed(labels)}.')
     if 'normal' in models.values():
         # 2.0.15: the approval only records the decision; Splunk SOAR's apply change is what patches.
-        parts.append('Normal changes wait for approval on the Change Board; once approved, Splunk SOAR\'s '
-                     'apply change action has PatchBot patch under them.')
+        parts.append(
+            'Normal changes wait for approval on the Change Board; once approved, Splunk SOAR\'s '
+            'apply change action has PatchBot patch under them.'
+        )
     when = _when(first(row.get('verified_at')))
     if when:
-        parts.append('Last verification {} (verify_patch with check_cve_gone = confident).'.format(when))
-    parts.append('The investigation stays open: {} ("{}") resolves it once every server in scope is '
-                 'verified.'.format(APP_NAME, RESOLVE_SEARCH))
+        parts.append(f'Last verification {when} (verify_patch with check_cve_gone = confident).')
+    parts.append(
+        f'The investigation stays open: {APP_NAME} ("{RESOLVE_SEARCH}") resolves it once every server in scope is '
+        'verified.'
+    )
     return ' '.join(parts)[:NOTE_LIMIT]
 
 
 # ---------------------------------------------------------------------------
 # ES reads
 # ---------------------------------------------------------------------------
+
 
 def parse_json(text):
     try:
@@ -321,11 +359,21 @@ def as_list(data):
     return []
 
 
-IDENTITY_KEYS = ('investigation_id', 'investigation_guid', 'display_id', 'id', 'finding_id', 'notable_id', '_key')
+IDENTITY_KEYS = (
+    'investigation_id',
+    'investigation_guid',
+    'display_id',
+    'id',
+    'finding_id',
+    'notable_id',
+    '_key',
+)
 
 
 def _matches(record, ident):
-    return isinstance(record, dict) and any(str(record.get(k) or '') == ident for k in IDENTITY_KEYS)
+    return isinstance(record, dict) and any(
+        str(record.get(k) or '') == ident for k in IDENTITY_KEYS
+    )
 
 
 def get_record(transport, kind, ident):
@@ -359,7 +407,9 @@ def status_text(record):
 def is_end_status(record):
     if not isinstance(record, dict):
         return False
-    labels = [str(record.get(k) or '').strip().lower() for k in ('status_name', 'status_label', 'status')]
+    labels = [
+        str(record.get(k) or '').strip().lower() for k in ('status_name', 'status_label', 'status')
+    ]
     return any(label in END_STATUS_LABELS or label in END_STATUS_KEYS for label in labels)
 
 
@@ -378,7 +428,9 @@ def get_notes(transport, ident):
     path = INVESTIGATIONS + '/' + quote_id(ident) + '/notes'
     notes, seen = [], set()
     for page in range(NOTES_MAX_PAGES):
-        code, text = transport.call('GET', path, query={'limit': NOTES_PAGE, 'offset': page * NOTES_PAGE})
+        code, text = transport.call(
+            'GET', path, query={'limit': NOTES_PAGE, 'offset': page * NOTES_PAGE}
+        )
         if code != 200:
             return code, []
         rows = as_list(parse_json(text))
@@ -399,7 +451,9 @@ def is_patchbot_note(note):
     content = str(note.get('content') or '').lstrip()
     if note.get('title') == NOTE_TITLE or content.startswith(NOTE_MARKER):
         return True
-    return content.startswith(NOTE_TITLE) and content[len(NOTE_TITLE):].lstrip().startswith(NOTE_MARKER)
+    return content.startswith(NOTE_TITLE) and content[len(NOTE_TITLE) :].lstrip().startswith(
+        NOTE_MARKER
+    )
 
 
 def has_progress_note(notes, key):
@@ -424,6 +478,7 @@ def _epoch(value):
     text = str(value).strip().replace('Z', '+00:00')
     try:
         import datetime
+
         parsed = datetime.datetime.fromisoformat(text)
     except ValueError:
         return None
@@ -486,22 +541,29 @@ def ownership(record, kind):
     types = []
     for key in TYPE_KEYS:
         types += [(key, v) for v in _names(record.get(key))]
-    merged = record.get('consolidated_findings') if isinstance(record.get('consolidated_findings'), dict) else {}
+    merged = (
+        record.get('consolidated_findings')
+        if isinstance(record.get('consolidated_findings'), dict)
+        else {}
+    )
     rules = [('consolidated_findings.search_name', v) for v in _names(merged.get('search_name'))]
     if kind == 'finding':
         rules += [('search_name', v) for v in _names(record.get('search_name'))]
     rules = [(k, v) for k, v in rules if _is_rule_name(v)]
     for key, value in types:
         if _type_name(value) != INVESTIGATION_TYPE:
-            return 'not_ours', 'its {} is {}, not {}'.format(key, _short(value), INVESTIGATION_TYPE)
+            return 'not_ours', f'its {key} is {_short(value)}, not {INVESTIGATION_TYPE}'
     if rules and not any(DETECTION_KEY in v.lower() for _, v in rules):
-        return 'not_ours', 'none of its findings comes from "{}" ({}: {})'.format(
-            DETECTION, rules[0][0], _short(rules[0][1]))
+        return (
+            'not_ours',
+            f'none of its findings comes from "{DETECTION}" ({rules[0][0]}: {_short(rules[0][1])})',
+        )
     if types or rules:
-        return 'ours', 'its {} names PatchBot'.format((types or rules)[0][0])
+        return 'ours', f'its {(types or rules)[0][0]} names PatchBot'
     fields = ', '.join(sorted(str(k) for k in record))[:300]
     return 'type_unknown', 'no {} or finding rule name on the record (fields: {})'.format(
-        ' or '.join(TYPE_KEYS), fields)
+        ' or '.join(TYPE_KEYS), fields
+    )
 
 
 def _short(value):
@@ -513,7 +575,7 @@ def included_finding_ids(record):
     merged = record.get('consolidated_findings') if isinstance(record, dict) else None
     values = merged.get('event_id') if isinstance(merged, dict) else None
     ids = []
-    for value in (values if isinstance(values, list) else [values]):
+    for value in values if isinstance(values, list) else [values]:
         if isinstance(value, str) and '@@notable@@' in value and value not in ids:
             ids.append(value)
     return ids
@@ -523,12 +585,16 @@ def included_finding_ids(record):
 # ES writes
 # ---------------------------------------------------------------------------
 
+
 def add_note(transport, ident, content, title=NOTE_TITLE):
-    return transport.call('POST', INVESTIGATIONS + '/' + quote_id(ident) + '/notes',
-                          json_body={'title': title, 'content': content})
+    return transport.call(
+        'POST',
+        INVESTIGATIONS + '/' + quote_id(ident) + '/notes',
+        json_body={'title': title, 'content': content},
+    )
 
 
-INHERIT_REFUSED = 'MC_0215'   # "The following fields are not allowed to be updated: inherit_fields."
+INHERIT_REFUSED = 'MC_0215'  # "The following fields are not allowed to be updated: inherit_fields."
 
 
 def _inherit_refused(code, text):
@@ -562,8 +628,11 @@ def resolve_findings(transport, record, status=DEFAULT_STATUS, disposition=DEFAU
     Returns (updated, [failure detail, ...])."""
     updated, failures = 0, []
     for finding in included_finding_ids(record):
-        code, text = transport.call('POST', INVESTIGATIONS + '/' + quote_id(finding),
-                                    json_body={'status': status, 'disposition': disposition})
+        code, text = transport.call(
+            'POST',
+            INVESTIGATIONS + '/' + quote_id(finding),
+            json_body={'status': status, 'disposition': disposition},
+        )
         if code in (200, 201, 202):
             updated += 1
         else:
@@ -587,97 +656,145 @@ def progress_row(transport, row, kind, ident, record, notes_code, notes, dry_run
     out = {'resolve_target': ident, 'resolve_http': ''}
     scope, verified = counts(row)
     if is_end_status(record):
-        out.update(resolve_status='already_resolved', resolve_detail='{} {} is already {}; no progress note'.format(
-            kind, ident, status_text(record)))
+        out.update(
+            resolve_status='already_resolved',
+            resolve_detail=f'{kind} {ident} is already {status_text(record)}; no progress note',
+        )
         return out
     if notes_code != 200:
-        out.update(resolve_status='failed', resolve_http=str(notes_code), resolve_detail=(
-            "could not read {} {}'s notes (HTTP {}), so no progress note this run".format(kind, ident, notes_code)))
+        out.update(
+            resolve_status='failed',
+            resolve_http=str(notes_code),
+            resolve_detail=(
+                f"could not read {kind} {ident}'s notes (HTTP {notes_code}), so no progress note this run"
+            ),
+        )
         return out
     if any(is_patchbot_note(n) for n in notes):
-        out.update(resolve_status='reopened', resolve_detail=(
-            '{} {} carries PatchBot\'s note but is {}: an analyst reopened it after PatchBot resolved it, '
-            'so it is left alone'.format(kind, ident, status_text(record) or 'open')))
+        out.update(
+            resolve_status='reopened',
+            resolve_detail=(
+                '{} {} carries PatchBot\'s note but is {}: an analyst reopened it after PatchBot resolved it, '
+                'so it is left alone'.format(kind, ident, status_text(record) or 'open')
+            ),
+        )
         return out
     if has_progress_note(notes, progress_key(row)):
-        out.update(resolve_status='progress_unchanged', resolve_detail=(
-            '{} {} already carries the progress note for {} of {} servers verified'.format(kind, ident, verified, scope)))
+        out.update(
+            resolve_status='progress_unchanged',
+            resolve_detail=(
+                f'{kind} {ident} already carries the progress note for {verified} of {scope} servers verified'
+            ),
+        )
         return out
     if dry_run:
-        out.update(resolve_status='dry_run', resolve_detail='would add the progress note to {} {} ({} of {} servers '
-                   'verified)'.format(kind, ident, verified, scope))
+        out.update(
+            resolve_status='dry_run',
+            resolve_detail=f'would add the progress note to {kind} {ident} ({verified} of {scope} servers '
+            'verified)',
+        )
         return out
     code, text = add_note(transport, ident, progress_content(row), title=PROGRESS_TITLE)
     out['resolve_http'] = str(code)
     if code in (200, 201):
-        out.update(resolve_status='progress_noted', resolve_detail='progress note added to {} {} ({} of {} servers '
-                   'verified)'.format(kind, ident, verified, scope))
+        out.update(
+            resolve_status='progress_noted',
+            resolve_detail=f'progress note added to {kind} {ident} ({verified} of {scope} servers '
+            'verified)',
+        )
     else:
-        out.update(resolve_status='failed', resolve_detail='progress note failed ({}), the next run adds it'.format(
-            _error_detail(code, text)))
+        out.update(
+            resolve_status='failed',
+            resolve_detail=f'progress note failed ({_error_detail(code, text)}), the next run adds it',
+        )
     return out
 
 
-def _resolve_and_note(transport, row, kind, ident, record, out, status, disposition, note_exists=False):
+def _resolve_and_note(
+    transport, row, kind, ident, record, out, status, disposition, note_exists=False
+):
     """Send the status update, read the record back, and only when its status reads an end status set the
     included findings (ES 8.8) and add the note (2.0.17: "done" is the Status field, never the note)."""
     code, text, inherited = set_resolved(transport, ident, status, disposition)
     out['resolve_http'] = str(code)
     if code not in (200, 201, 202):
-        out.update(resolve_status='failed', resolve_detail='resolve refused: ' + _error_detail(code, text))
+        out.update(
+            resolve_status='failed', resolve_detail='resolve refused: ' + _error_detail(code, text)
+        )
         return out
     read_code, after = get_record(transport, kind, ident)
     if not is_end_status(after):
-        out.update(resolve_status='failed', resolve_detail=(
-            'ES accepted the update (HTTP {}) but {} {} still reads {}; no note, the next run tries again'.format(
-                code, kind, ident, status_text(after) or 'unreadable (HTTP {})'.format(read_code))))
+        out.update(
+            resolve_status='failed',
+            resolve_detail=(
+                'ES accepted the update (HTTP {}) but {} {} still reads {}; no note, the next run tries again'.format(
+                    code, kind, ident, status_text(after) or f'unreadable (HTTP {read_code})'
+                )
+            ),
+        )
         return out
     findings_detail = '; findings follow it'
     if not inherited:
         updated, failures = resolve_findings(transport, record, status, disposition)
-        findings_detail = '; {} included finding(s) set to {}'.format(updated, status)
+        findings_detail = f'; {updated} included finding(s) set to {status}'
         if failures:
             findings_detail += '; finding update failed: ' + failures[0]
-    detail = '{} {} set to {} ({}){}'.format(kind, ident, status, disposition, findings_detail)
+    detail = f'{kind} {ident} set to {status} ({disposition}){findings_detail}'
     if note_exists:
         detail += "; its status had not taken after PatchBot's earlier note, so it was sent again (no second note)"
     else:
-        content = note_content(row, status, disposition, inherited=inherited, read_status=status_text(after))
+        content = note_content(
+            row, status, disposition, inherited=inherited, read_status=status_text(after)
+        )
         note_code, note_text = add_note(transport, ident, content)
         if note_code not in (200, 201):
-            detail += '; note failed ({}), the next run adds it'.format(_error_detail(note_code, note_text))
+            detail += f'; note failed ({_error_detail(note_code, note_text)}), the next run adds it'
         else:
             detail += '; note added'
     out.update(resolve_status='resolved', resolve_detail=detail)
     return out
 
 
-def resolve_row(transport, row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION, dry_run=False):
+def resolve_row(
+    transport, row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPOSITION, dry_run=False
+):
     """Resolve one search row, or note its progress when only some servers are verified. Returns the
     fields the command adds to it: resolve_status (resolved, already_resolved, reopened, progress_noted,
     progress_unchanged, dry_run, not_ours, not_found, no_target, failed), resolve_detail, resolve_target,
     resolve_http and resolve_check (ours, type_unknown or not_ours: whether the record is PatchBot's)."""
     kind, ident = target_of(row)
     if not ident:
-        return {'resolve_status': 'no_target', 'resolve_target': '', 'resolve_http': '', 'resolve_check': '',
-                'resolve_detail': 'the row names no usable investigation_id or es_finding_id'}
+        return {
+            'resolve_status': 'no_target',
+            'resolve_target': '',
+            'resolve_http': '',
+            'resolve_check': '',
+            'resolve_detail': 'the row names no usable investigation_id or es_finding_id',
+        }
     out = {'resolve_target': ident, 'resolve_http': '', 'resolve_check': ''}
     code, record = get_record(transport, kind, ident)
     if record is None:
-        out.update(resolve_status='not_found' if code in (200, 404) else 'failed', resolve_http=str(code),
-                   resolve_detail='ES has no {} {} (HTTP {})'.format(kind, ident, code))
+        out.update(
+            resolve_status='not_found' if code in (200, 404) else 'failed',
+            resolve_http=str(code),
+            resolve_detail=f'ES has no {kind} {ident} (HTTP {code})',
+        )
         return out
     check, why = ownership(record, kind)
     out['resolve_check'] = check
     if check == 'not_ours':
         # 2.0.17 (TA-01): a mistyped or forged ID never resolves somebody else's investigation.
-        out.update(resolve_status='not_ours', resolve_detail='{} {} is not PatchBot\'s: {}; nothing written'.format(
-            kind, ident, why))
+        out.update(
+            resolve_status='not_ours',
+            resolve_detail=f'{kind} {ident} is not PatchBot\'s: {why}; nothing written',
+        )
         return out
     unknown = '; type_unknown: ' + why if check == 'type_unknown' else ''
     notes_code, notes = get_notes(transport, ident)
     if is_partial(row):
-        result = progress_row(transport, row, kind, ident, record, notes_code, notes, dry_run=dry_run)
+        result = progress_row(
+            transport, row, kind, ident, record, notes_code, notes, dry_run=dry_run
+        )
         result['resolve_check'] = check
         result['resolve_detail'] = result.get('resolve_detail', '') + unknown
         return result
@@ -685,43 +802,79 @@ def resolve_row(transport, row, status=DEFAULT_STATUS, disposition=DEFAULT_DISPO
     if is_end_status(record):
         out['resolve_status'] = 'already_resolved'
         if ours or notes_code != 200:
-            out['resolve_detail'] = '{} {} is already {}{}'.format(kind, ident, status_text(record), unknown)
+            out['resolve_detail'] = f'{kind} {ident} is already {status_text(record)}{unknown}'
             return out
         if dry_run:
-            out['resolve_detail'] = 'dry run: {} is already {}; would add a neutral verified-fix note{}'.format(
-                ident, status_text(record), unknown)
+            out['resolve_detail'] = (
+                f'dry run: {ident} is already {status_text(record)}; would add a neutral verified-fix note{unknown}'
+            )
             return out
         # 2.0.17 (TA-06): it may be an analyst's close (a false positive, say): a neutral note, no "Resolved by".
-        code, text = add_note(transport, ident, note_content(row, status, disposition, read_status=status_text(record),
-                                                             resolved_by=False))
+        code, text = add_note(
+            transport,
+            ident,
+            note_content(
+                row, status, disposition, read_status=status_text(record), resolved_by=False
+            ),
+        )
         out['resolve_http'] = str(code)
         out['resolve_detail'] = '{} {} is already {}; {}{}'.format(
-            kind, ident, status_text(record),
-            'added a neutral verified-fix note' if code in (200, 201) else 'note failed: ' + _error_detail(code, text),
-            unknown)
+            kind,
+            ident,
+            status_text(record),
+            'added a neutral verified-fix note'
+            if code in (200, 201)
+            else 'note failed: ' + _error_detail(code, text),
+            unknown,
+        )
         return out
     if notes_code != 200:
         # 2.0.17 (TA-07): unread notes could hold PatchBot's note on a reopened investigation: write nothing.
-        out.update(resolve_status='failed', resolve_http=str(notes_code), resolve_detail=(
-            "could not read {} {}'s notes (HTTP {}) and it is {}, so nothing was written this run{}".format(
-                kind, ident, notes_code, status_text(record) or 'open', unknown)))
+        out.update(
+            resolve_status='failed',
+            resolve_http=str(notes_code),
+            resolve_detail=(
+                "could not read {} {}'s notes (HTTP {}) and it is {}, so nothing was written this run{}".format(
+                    kind, ident, notes_code, status_text(record) or 'open', unknown
+                )
+            ),
+        )
         return out
     note_exists = False
     if ours:
         verdict = reopen_verdict(record, notes)
         if verdict != 'retry':
-            out.update(resolve_status='reopened', resolve_detail=(
-                '{} {} carries PatchBot\'s note but is {}: {}, so it is left alone{}'.format(
-                    kind, ident, status_text(record) or 'open',
-                    'its status changed after the note (an analyst reopened it)' if verdict == 'reopened' else
-                    'the record has no status time to tell a reopen from a status that did not take', unknown)))
+            out.update(
+                resolve_status='reopened',
+                resolve_detail=(
+                    '{} {} carries PatchBot\'s note but is {}: {}, so it is left alone{}'.format(
+                        kind,
+                        ident,
+                        status_text(record) or 'open',
+                        'its status changed after the note (an analyst reopened it)'
+                        if verdict == 'reopened'
+                        else 'the record has no status time to tell a reopen from a status that did not take',
+                        unknown,
+                    )
+                ),
+            )
             return out
         note_exists = True
     if dry_run:
-        out.update(resolve_status='dry_run', resolve_detail='would set {} {} to {} ({}){}{}'.format(
-            kind, ident, status, disposition, ' again (no second note)' if note_exists else ' and add the note',
-            unknown))
+        out.update(
+            resolve_status='dry_run',
+            resolve_detail='would set {} {} to {} ({}){}{}'.format(
+                kind,
+                ident,
+                status,
+                disposition,
+                ' again (no second note)' if note_exists else ' and add the note',
+                unknown,
+            ),
+        )
         return out
-    _resolve_and_note(transport, row, kind, ident, record, out, status, disposition, note_exists=note_exists)
+    _resolve_and_note(
+        transport, row, kind, ident, record, out, status, disposition, note_exists=note_exists
+    )
     out['resolve_detail'] += unknown
     return out
